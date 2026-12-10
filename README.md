@@ -153,8 +153,9 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 준비물: Windows, Node 24, AutoRAG 2.16.3(`npm i -g @autorag/librarian@2.16.3`), Python 3.10+ 가상환경(streamlit 등 `requirements.txt`).
 
 1. `.env`에 키 넣기 (예시는 `.env.example`, 값은 저장소에 넣지 않음)
-2. 공식 문서를 `corpus/`에 받기 (`prep/manifest.csv` 링크) → `autorag lite refresh --json`으로 색인
-3. 임베딩 서버 2개 실행 (켜 두면 검색 1번이 약 2초, 없으면 느려짐)
+2. 공식 문서를 `$HK_ROOT\corpus\`에 받기 (출처 링크·sha256은 이 저장소의 `prep/manifest.csv`) → `autorag lite refresh --json`으로 색인
+   - 가족 서류함(가상)은 `$HK_ROOTamily_docs\<가족>\`, 메일 연결 데이터는 `$HK_ROOT\ws_mail\`에 둡니다. 원문 PDF와 가상 데이터는 저장소에 넣지 않았습니다.
+3. 임베딩 서버 2개 실행 (켜 두면 검색 1번이 약 1.4초, 없으면 느려짐)
 ```powershell
 cd $env:HK_ROOT\ws_dense\.autorag\minsync
 ..\bin\minsync.exe serve --idle-timeout 0
