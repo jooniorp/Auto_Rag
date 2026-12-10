@@ -1,0 +1,150 @@
+"""설정: .env를 읽고, AutoRAG 설정 파일을 .env 값으로 만들어 준다.
+
+키 값은 어디에도 쓰지 않는다. AutoRAG 설정에는 키 '환경변수 이름'만 들어간다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_env(path: Path | None = None) -> None:
+    """.env를 os.environ에 넣는다(이미 있는 값은 덮지 않음)."""
+    path = path or REPO_ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r'\s*([A-Za-z_]\w*)\s*=\s*"?([^"\n]*)"?\s*$', line)
+        if m and m.group(1) not in os.environ:
+            os.environ[m.group(1)] = m.group(2).strip()
+
+
+@dataclass(frozen=True)
+class Settings:
+    hk_root: Path
+    base_url: str
+    key_env: str
+    model_extract: str
+    model_answer: str
+    model_agent: str
+    model_rerank: str
+
+    @property
+    def api_key(self) -> str:
+        return os.environ[self.key_env]
+
+    @property
+    def rerank_url(self) -> str:
+        host = re.match(r"(https://[^/]+)", self.base_url).group(1)
+        return host + "/api/v1/services/rerank/text-rerank/text-rerank"
+
+    # 데이터 위치
+    @property
+    def corpus(self) -> Path:
+        return self.hk_root / "corpus"
+
+    @property
+    def family_docs(self) -> Path:
+        return self.hk_root / "family_docs"
+
+    @property
+    def ws_dense(self) -> Path:
+        return self.hk_root / "ws_dense"
+
+    @property
+    def autorag_home(self) -> Path:
+        return self.hk_root / ".autorag_home"
+
+    @property
+    def manifest(self) -> Path:
+        return self.hk_root / "prep" / "manifest.csv"
+
+    @property
+    def institutions(self) -> Path:
+        return self.hk_root / "data_raw" / "institutions" / "institutions_seoul3.csv"
+
+    @property
+    def node_bin(self) -> Path:
+        return self.hk_root / "tools" / "node24"
+
+    @property
+    def npm_global(self) -> Path:
+        return self.hk_root / "tools" / "npm-global"
+
+    @property
+    def autorag_pkg(self) -> Path:
+        return self.npm_global / "node_modules" / "@autorag" / "librarian" / "dist"
+
+    @property
+    def runs_dir(self) -> Path:
+        d = REPO_ROOT / "runs"
+        d.mkdir(exist_ok=True)
+        return d
+
+
+def get_settings() -> Settings:
+    load_env()
+    env = os.environ
+    return Settings(
+        hk_root=Path(env.get("HK_ROOT", "C:/Users/Jonnior_P/hk")),
+        base_url=env["QWEN_BASE_URL"].rstrip("/"),
+        key_env=env.get("QWEN_KEY_ENV", "QWEN_EVENT_API_KEY"),
+        model_extract=env.get("QWEN_MODEL_EXTRACT", "qwen4-max"),
+        model_answer=env.get("QWEN_MODEL_ANSWER", "qwen4-max"),
+        model_agent=env.get("QWEN_MODEL_AGENT", "qwen4-max"),
+        model_rerank=env.get("QWEN_MODEL_RERANK", "qwen3-rerank"),
+    )
+
+
+def write_autorag_config(s: Settings) -> Path:
+    """AutoRAG 설정 파일을 .env 값으로 만든다(색인은 사전 준비한 ws_dense를 씀)."""
+    model = {
+        "provider": "dashscope",
+        "id": s.model_agent,
+        "api": "openai-completions",
+        "baseUrl": s.base_url,
+        "apiKeyEnv": s.key_env,
+    }
+    cfg = {
+        "searchPaths": [s.corpus.as_posix()],
+        "workspacePath": s.ws_dense.as_posix(),
+        "memoryPath": (s.autorag_home / "memory_app.json").as_posix(),
+        "languages": ["ko", "en"],
+        "minSync": {
+            "enabled": True,
+            "autoInstall": True,
+            "embedder": {"id": "native:Qwen/Qwen3-Embedding-0.6B", "dimension": 1024},
+            "sparse": {"id": "native:nlpai-lab/KURE-Sparse-nano"},
+        },
+        "jikji": {},
+        "dupey": {"enabled": True},
+        "excludeExactDuplicates": True,
+        "everything": False,
+        "filee": {"autoInstall": False},
+        "model": model,
+        "queryDecomposition": {"model": dict(model)},
+        "jev": {"backend": "sllm", "sllm": {"model": dict(model)}},
+        "webSearch": {"enabled": False},
+        "permissionMode": "readonly",
+    }
+    path = s.autorag_home / "config_app.json"
+    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def autorag_env(s: Settings, config_path: Path) -> dict:
+    """AutoRAG(Node) 프로세스용 환경변수."""
+    env = dict(os.environ)
+    env["PATH"] = f"{s.npm_global};{s.node_bin};" + env.get("PATH", "")
+    env["AUTORAG_HOME"] = str(s.autorag_home)
+    env["AUTORAG_CONFIG"] = str(config_path)
+    env["INL_CACHE_DIR"] = str(s.hk_root / "cache" / "im-not-llm" / "models")
+    env["AUTORAG_NO_UPDATE_CHECK"] = "1"
+    # 현장 Wi-Fi에서 접속이 0.1~4.4초로 들쭉날쭉 → Node가 주소당 0.25초만 기다리고 포기하던 문제(12-10)
+    env["NODE_OPTIONS"] = "--network-family-autoselection-attempt-timeout=5000"
+    return env

@@ -1,0 +1,82 @@
+"""Qwen API 호출(OpenAI 호환 채팅, 리랭크). 모든 채팅은 생각(추론) 끔 + JSON 모드."""
+from __future__ import annotations
+
+import json
+import time
+from typing import Iterator
+
+import httpx
+
+from .settings import Settings
+
+_TIMEOUT = httpx.Timeout(120.0, connect=20.0)
+
+
+class QwenClient:
+    def __init__(self, s: Settings):
+        self.s = s
+        self.http = httpx.Client(timeout=_TIMEOUT, headers={"Authorization": f"Bearer {s.api_key}"})
+        self.usage_log: list[dict] = []
+
+    def _log(self, step: str, model: str, sec: float, usage: dict | None) -> None:
+        self.usage_log.append({"step": step, "model": model, "sec": round(sec, 2), **(usage or {})})
+
+    def chat_json(self, messages: list[dict], model: str, step: str, max_tokens: int = 2000) -> dict:
+        body = {
+            "model": model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+            "enable_thinking": False,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+        }
+        t = time.time()
+        r = self.http.post(self.s.base_url + "/chat/completions", json=body)
+        r.raise_for_status()
+        j = r.json()
+        self._log(step, model, time.time() - t, j.get("usage"))
+        return json.loads(j["choices"][0]["message"]["content"])
+
+    def chat_json_stream(self, messages: list[dict], model: str, step: str, max_tokens: int = 3000) -> Iterator[str]:
+        """조각 문자열을 차례로 돌려준다. 끝나면 usage를 기록한다."""
+        body = {
+            "model": model,
+            "messages": messages,
+            "response_format": {"type": "json_object"},
+            "enable_thinking": False,
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        }
+        t = time.time()
+        usage = None
+        with self.http.stream("POST", self.s.base_url + "/chat/completions", json=body) as r:
+            r.raise_for_status()
+            for line in r.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                j = json.loads(data)
+                if j.get("usage"):
+                    usage = j["usage"]
+                for ch in j.get("choices", []):
+                    piece = (ch.get("delta") or {}).get("content")
+                    if piece:
+                        yield piece
+        self._log(step, model, time.time() - t, usage)
+
+    def rerank(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]]:
+        body = {
+            "model": self.s.model_rerank,
+            "input": {"query": query, "documents": documents},
+            "parameters": {"top_n": top_n},
+        }
+        t = time.time()
+        r = self.http.post(self.s.rerank_url, json=body)
+        r.raise_for_status()
+        j = r.json()
+        self._log("rerank", self.s.model_rerank, time.time() - t, j.get("usage"))
+        return [(x["index"], x["relevance_score"]) for x in j["output"]["results"]]
