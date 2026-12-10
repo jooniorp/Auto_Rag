@@ -8,12 +8,13 @@ from __future__ import annotations
 import datetime as dt
 import html
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import streamlit as st
 
-from core import family, mailbox, profile, vision
+from core import family, langfix, mailbox, profile, vision
 from core.agent import AgentRun, build_query
 from core.mcp_client import MCPClient
 from core.pipeline import Pipeline
@@ -46,6 +47,8 @@ h1, h2, h3, h4 { font-family: "Gowun Batang", "Batang", serif !important; color:
 .rev-after { background: #FFF3C4; padding: .1rem .3rem; border-radius: 3px; }
 .foot { font-size: .9rem; color: #5B6873; }
 @media (prefers-reduced-motion: reduce) { .stamp { transform: none; } }
+[class*="st-key-ex_"] button { min-height: 3.2rem; padding: .5rem 1rem; text-align: left; }
+[class*="st-key-ex_"] button * { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; font-size: 1rem !important; line-height: 1.45 !important; }
 .pick-title, .ask-title { font-family: "Gowun Batang", serif; font-size: 1.25rem; font-weight: 700; color: #1F2A33; margin: 1.1rem 0 .5rem 0; }
 .fam-card { display: flex; gap: .9rem; align-items: center; background: #FFFFFF; border: 1px solid #D5DDD3; border-radius: 14px; padding: .9rem 1rem; min-height: 128px; }
 .fam-card.fam-on { border: 2px solid #2D5D7B; background: #EEF3F6; }
@@ -88,6 +91,23 @@ def engine():
     return s, cfg, pipe
 
 
+def md(text) -> str:
+    """마크다운으로 보일 글: "100~200만 원"의 ~가 취소선이 되지 않게."""
+    return str(text or "").replace("~", "\\~")
+
+
+def short_sources(lines: list[str]) -> str:
+    """근거 줄을 문서별로 묶어 짧게: "2026년 노인맞춤돌봄서비스 사업안내_개정(…) 129·130·132쪽"."""
+    order: dict[str, list[str]] = {}
+    for ln in lines:
+        parts = [p.strip() for p in ln.split(" · ")]
+        pages = order.setdefault(parts[0], [])
+        page = next((p[:-1] for p in parts[1:] if p.endswith("쪽") and p[:-1].isdigit()), None)
+        if page and page not in pages:
+            pages.append(page)
+    return " / ".join(t + (f" {'·'.join(sorted(pg, key=int))}쪽" if pg else "") for t, pg in order.items())
+
+
 def esc(text) -> str:
     return html.escape(str(text or "")).replace("**", "")
 
@@ -101,6 +121,14 @@ s, cfg, pipe = engine()
 with st.sidebar:
     persona = st.session_state.setdefault("persona", next(iter(family.PERSONAS)))
     ocr = lambda p: vision.ocr_image(s, p)  # noqa: E731
+    unread = [p for pid in family.PERSONAS for p in family.image_files(s.family_docs, pid) if not vision.is_cached(s, p)]
+    if unread:
+        with st.spinner(f"📷 사진 서류 {len(unread)}장을 Qwen `{s.model_ocr}`로 읽는 중…"):
+            for img in unread:
+                try:
+                    vision.ocr_image(s, img)
+                except Exception:
+                    pass  # 못 읽은 사진은 서류함에 "아직 읽지 못했어요"로 표시됨
     stale = [pid for pid in family.PERSONAS if not profile.is_fresh(s, pid)]
     if stale:  # 서류가 바뀐 가족만 Qwen이 다시 읽어 카드를 만든다
         with st.spinner(f"서류를 읽고 가족 카드를 만드는 중… (Qwen `{s.model_extract}`)"):
@@ -111,29 +139,24 @@ with st.sidebar:
     who = family.PERSONAS[persona]["who"]
     st.markdown(f"### 📂 {who} {P.get('name') or ''}님의 서류함")
     st.caption(f"{P.get('region') or '지역 미확인'} · 가상 인물")
-    unread = [p for p in family.image_files(s.family_docs, persona) if not vision.is_cached(s, p)]
-    if unread:
-        with st.spinner(f"📷 사진 서류 {len(unread)}장을 Qwen `{s.model_ocr}`로 읽는 중…"):
-            docs = family.list_docs(s.family_docs, persona, ocr=lambda p: vision.ocr_image(s, p))
-    else:
-        docs = family.list_docs(s.family_docs, persona, ocr=lambda p: vision.ocr_image(s, p))
+    docs = family.list_docs(s.family_docs, persona, ocr=ocr)
     seen = st.session_state.setdefault("seen_files", {})
     if persona not in seen:
         seen[persona] = family.snapshot(docs)
     new_files = [d.name for d in docs if d.name not in seen[persona]]
     for d in docs:
         icon = "🆕 " if d.name in new_files else ("📷 " if d.kind == "photo" else "📄 ")
-        with st.expander(icon + d.name):
+        with st.expander(icon + d.title):
             if d.kind == "photo":
                 st.image(str(d.path), use_container_width=True)
                 took = f" ({d.ocr_sec:.1f}초)" if d.ocr_sec else ""
-                st.caption(f"카톡으로 받은 사진(가상) · Qwen `{s.model_ocr}`로 읽은 글자{took}")
+                st.caption(f"카톡으로 받은 사진(가상) · Qwen `{s.model_ocr}`로 읽은 글자{took} · {d.name}")
                 st.text(d.text)
             else:
-                st.caption("가상 서류")
+                st.caption(f"가상 서류 · {d.name}")
                 st.markdown(d.text)
     if new_files:
-        st.success(f"새 서류 도착: {', '.join(new_files)}")
+        st.success(f"새 서류 도착: {', '.join(d.title for d in docs if d.name in new_files)}")
         if st.button("새 서류 반영하기"):
             seen[persona] = family.snapshot(docs)
             st.session_state["pending_q"] = "새로 온 서류와 관련해 챙길 것이 있나요?"
@@ -254,30 +277,35 @@ def render_answer(res: dict) -> None:
             if p.get("reason"):
                 st.markdown(f'<div class="why"><b>왜 그런가요?</b> {esc(p["reason"])}</div>', unsafe_allow_html=True)
             if p.get("benefit"):
-                st.markdown(f"**지원 내용** {p['benefit']}")
+                st.markdown(f"**지원 내용** {md(p['benefit'])}")
             if p.get("conditions"):
-                st.markdown("**조건** " + " / ".join(p["conditions"]))
+                st.markdown("**조건** " + md(" / ".join(p["conditions"])))
+            if p.get("how_to_apply"):
+                st.markdown(f"**신청 방법** {md(p['how_to_apply'])}")
             card = p.get("apply_card") or {}
-            if any(card.get(k) for k in ("where", "contact", "documents", "deadline")):
+            if any(card.get(k) for k in ("where", "contact", "documents", "deadline")) or card.get("family_can_apply") is not None:
                 with st.expander("🗂 신청 준비 카드"):
                     if card.get("where"):
-                        st.markdown(f"- **어디에** {card['where']}")
+                        st.markdown(f"- **어디에** {md(card['where'])}")
                     if card.get("contact"):
-                        st.markdown(f"- **문의** {card['contact']}")
+                        st.markdown(f"- **문의** {md(card['contact'])}")
                     if card.get("documents"):
-                        st.markdown("- **가져갈 서류** " + ", ".join(card["documents"]))
+                        st.markdown("- **가져갈 서류** " + md(", ".join(card["documents"])))
                     if card.get("deadline"):
-                        st.markdown(f"- **기한** {card['deadline']}")
-            st.caption("근거: " + " | ".join(f"[{c}] {mats[c]['source'][:70]}" for c in p.get("citations", []) if c in mats))
+                        st.markdown(f"- **기한** {md(card['deadline'])}")
+                    fca = card.get("family_can_apply")
+                    if fca is not None:
+                        st.markdown("- **가족이 대신 신청** " + ("할 수 있어요" if fca is True else "어려워요" if fca is False else md(str(fca))))
+            st.caption("근거: " + short_sources([mats[c]["source"] for c in p.get("citations", []) if c in mats]))
     for c in ans.get("caution", []):
-        st.warning(c)
+        st.warning(md(c))
     for n in ans.get("need_info", []):
-        st.info("❓ " + n)
-    st.markdown(f"**문의처** {ans.get('contact', '')}")
+        st.info("❓ " + md(n))
+    st.markdown(f"**문의처** {md(ans.get('contact', ''))}")
     with st.expander("📜 원문 보기 (인용 대조 통과한 문장)"):
         for qt in ans.get("quotes", []):
             m = mats.get(qt.get("source"))
-            st.markdown(f"> {qt.get('text', '')}")
+            st.markdown(f"> {md(qt.get('text', ''))}")
             if m:
                 st.caption(f"[자료 {m['no']}] {m['source']}")
         st.divider()
@@ -290,7 +318,7 @@ def render_answer(res: dict) -> None:
                 st.markdown(f"**{m['subject']}**")
                 st.caption(f"{m['from']} · {m['date']}")
     if res.get("news"):
-        with st.expander(f"📰 최근 기관 공지 {len(res['news'])}건 (RSS · 판정 근거 아님)", expanded=True):
+        with st.expander(f"📰 최근 기관 공지 {len(res['news'])}건 (RSS · 판정 근거 아님)", expanded=False):
             for n in res["news"]:
                 st.markdown(f"**{n['title']}**")
                 st.caption(f"{n['agency']} · {n['date']}")
@@ -343,7 +371,8 @@ def run_pipeline(q: str) -> dict:
             elif ev.kind == "answer_delta":
                 if live is None:
                     live = st.empty()
-                live.caption("✍️ 답변 작성 중… " + ev.data["text"][-120:].replace("\n", " "))
+                m = re.search(r'"summary"\s*:\s*"((?:[^"\\]|\\.)*)', ev.data["text"])
+                live.caption("✍️ 답변 작성 중… " + (m.group(1).replace("\\n", " ")[-160:] if m else ""))
             elif ev.kind == "answer":
                 if live is not None:
                     live.empty()
@@ -381,7 +410,7 @@ if question:
         who = family.PERSONAS[persona]["who"]
         st.session_state["agent"] = {
             "run": AgentRun(s, cfg, build_query(question, res.get("extract", {}), who)),
-            "events": [], "done": False, "started": time.time(),
+            "events": [], "done": False, "started": time.time(), "persona": persona,
         }
     st.rerun()
 
@@ -396,7 +425,7 @@ if res and res.get("persona") == persona:
 @st.fragment(run_every=2)
 def agent_panel() -> None:
     ag = st.session_state.get("agent")
-    if not ag:
+    if not ag or ag.get("persona", persona) != persona:
         return
     run: AgentRun = ag["run"]
     while not ag["done"]:
@@ -407,7 +436,12 @@ def agent_panel() -> None:
         if o is None:
             ag["done"] = True
             break
-        ag["events"].append(run._to_event(o))
+        ev = run._to_event(o)
+        if ev.kind in ("revision", "final", "preliminary"):  # Agent 글에도 한자가 섞여 나와서 같은 방식으로 고침
+            part = {k: ev.data[k] for k in ("reason", "text", "replacement", "answer") if isinstance(ev.data.get(k), str)}
+            if langfix.fix(part, pipe.qwen, s.model_answer):
+                ev.data.update(part)
+        ag["events"].append(ev)
     evs = ag["events"]
     prelim = next((e for e in evs if e.kind == "preliminary"), None)
     final = next((e for e in reversed(evs) if e.kind == "final"), None)

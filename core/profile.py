@@ -21,7 +21,7 @@ PROMPT = """다음은 한 어르신에 관한 가상 서류들입니다. 서류�
 가족 카드에 넣을 정보를 JSON 하나로만 답하세요.
 - name: 주인공 이름(서류에 적힌 그대로, "(가상)" 표시는 빼고)
 - age: 오늘 기준 만 나이 숫자(생년이 있으면 계산, 없으면 서류에 적힌 나이, 모르면 null)
-- situation: 지금 가장 중요한 상황 한 줄, 15자 이내, 명사형으로 끝냄(예: "퇴원 후 혼자 지내심", "장기요양 3등급")
+- situation: 지금 가장 중요한 상황 하나, 공백 포함 12자 이내, 쉬운 말로(예: "퇴원 후 혼자 지내심", "장기요양 3등급"). 쉼표로 여러 개 나열하지 말 것
 - region: 사는 곳 "시·도 + 구"(예: "서울특별시 중구"), 모르면 null
 서류에 없는 내용은 지어내지 말고 null로 두세요.
 
@@ -50,6 +50,8 @@ def is_fresh(s: Settings, persona: str) -> bool:
 
 def build(s: Settings, qwen: QwenClient, persona: str, ocr) -> dict:
     """{"name","age","situation","region","auto": True}. 실패하면 빈 값과 error."""
+    if persona not in family.PERSONAS:  # 서류함 없이 묻는 경우(평가셋 일반 질문 등)
+        return {}
     path = _cache(s, persona)
     if path.exists():
         return json.loads(path.read_text(encoding="utf-8"))

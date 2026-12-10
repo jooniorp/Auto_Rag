@@ -14,12 +14,16 @@ from typing import Iterator
 
 from . import family, langfix, materials, profile, prompts, validate, vision
 from .mcp_client import MCPClient
-from .qwen import QwenClient, as_object
+from .qwen import QwenClient, _unwrap, as_object
 from .settings import Settings, mail_source_id, news_source_ids
 
 _GREETING = re.compile(r"^(안녕|ㅎㅇ|고마워|고맙|감사|땡큐|thanks|hi|hello)", re.I)
 TOP_AFTER_RERANK = 7
-LOW_SCORE = 0.7
+LOW_SCORE = 0.6  # 평가 dev: 답 있는 문항 최저 0.68, 답 없는 문항 0.58~0.74 → 점수로는 잘 안 갈려 아주 낮을 때만 경고
+ANSWER_KEYS = ("summary", "programs")
+RETRY_NUDGE = ("\n\n[형식] 위 JSON 예시처럼 summary·programs·quotes 등 모든 키를 가진 JSON 객체 하나로만 답하세요. "
+               "인용 목록만 따로 보내거나 JSON을 문자열로 감싸지 마세요.")
+ANSWER_MAX_TOKENS = 5000  # 제도가 여러 개면 JSON이 3천 토큰을 넘어 잘림(평가 53문항 중 6건)
 
 
 @dataclass
@@ -30,6 +34,48 @@ class Event:
 
 
 NL = "\n"
+
+
+_WORD = re.compile(r"[가-힣]{2,}")
+_NEWS_STOP = {"서비스", "지원", "어르신", "노인", "대상", "신청", "기준", "가구", "단독", "수급", "자격", "여부",
+              "금액", "방법", "절차", "받을", "있는", "관련", "사업", "제도", "혜택", "복지", "연계"}
+
+
+def _collect_parts(data, parts: dict) -> None:
+    """모델 응답에서 답 조각을 모은다: 온전한 답(full), 제도(programs), 인용(quotes)."""
+    data = _unwrap(data)
+    if isinstance(data, list):
+        for x in data:
+            _collect_parts(x, parts)
+    elif isinstance(data, dict):
+        if any(k in data for k in ANSWER_KEYS):
+            if data.get("summary") or data.get("programs"):
+                parts.setdefault("full", data)
+            for k in ("programs", "quotes"):  # 온전한 답이 비어 있어도 조각은 챙김
+                if isinstance(data.get(k), list):
+                    parts.setdefault(k, []).extend(x for x in data[k] if isinstance(x, dict))
+        elif "eligibility" in data and "name" in data:
+            parts.setdefault("programs", []).append(data)
+        elif "source" in data and "text" in data:
+            parts.setdefault("quotes", []).append(data)
+
+
+def _assemble(parts: dict) -> dict:
+    if "full" in parts:
+        full = parts["full"]
+        if not full.get("quotes") and parts.get("quotes"):
+            full["quotes"] = parts["quotes"]
+        return full
+    progs = parts.get("programs") or []
+    if not progs:
+        return {}
+    seen, uniq = set(), []
+    for p in progs:
+        if p.get("name") not in seen:
+            seen.add(p.get("name"))
+            uniq.append(p)
+    return {"summary": " ".join(p.get("reason", "") for p in uniq[:2]).strip(), "can_answer": True,
+            "programs": uniq, "quotes": parts.get("quotes") or [], "caution": [], "need_info": []}
 
 
 def _texts(node) -> list[str]:
@@ -148,6 +194,9 @@ class Pipeline:
         if news_job is not None:
             news = news_job.result()
             timings["news"] = news["sec"]
+            # 질문과 핵심어가 하나도 안 겹치는 공지는 숨김(예: 퇴원 질문에 "품질인증" 보도자료)
+            keys = {w for w in _WORD.findall(ext.get("search_query") or "") if w not in _NEWS_STOP}
+            news["items"] = [n for n in news["items"] if any(k in n["title"] for k in keys)]
             yield Event("step", "최근 공지", news)
 
         # ② 검색: 원래 질문 + 보강 검색어를 동시에
@@ -200,7 +249,7 @@ class Pipeline:
 
         yield Event("materials", "근거 정리", {
             "sec": timings["rerank"], "top_score": top_score, "low": top_score is not None and top_score < LOW_SCORE,
-            "items": [{"no": i + 1, "source": m.source_line, "kind": m.kind, "region": m.region,
+            "items": [{"no": i + 1, "file": m.file, "source": m.source_line, "kind": m.kind, "region": m.region,
                        "score": m.rerank_score, "text": m.text, "url": m.url, "license": m.license} for i, m in enumerate(chosen)],
         })
         if community:
@@ -225,21 +274,42 @@ class Pipeline:
         buf = ""
         for piece in self.qwen.chat_json_stream(
             [{"role": "system", "content": prompts.ANSWER_SYSTEM}, {"role": "user", "content": user}],
-            self.s.model_answer, "answer",
+            self.s.model_answer, "answer", max_tokens=ANSWER_MAX_TOKENS,
         ):
             buf += piece
             yield Event("answer_delta", "답변 작성", {"text": buf})
         timings["answer"] = time.time() - t
+        # 모델이 가끔 답 객체 대신 인용 목록만, 제도 목록만 [ ]로 보내거나 JSON 문자열로 감싸 보낸다(12-10 확인).
+        # 조각을 모아 두고, 온전한 답이 없으면 온도를 조금 올려 최대 2번 다시 받는다.
+        parts: dict = {}
         try:
-            ans = as_object(json.loads(buf))
+            _collect_parts(json.loads(buf), parts)
         except json.JSONDecodeError:
-            ans = {}
-        if not (ans.get("summary") or ans.get("programs")):
-            # 스트림이 비거나 깨져 돌아온 경우(12-10 현장에서 1번 확인) 한 번 더 받는다
-            ans = self.qwen.chat_json(
-                [{"role": "system", "content": prompts.ANSWER_SYSTEM}, {"role": "user", "content": user}],
-                self.s.model_answer, "answer_retry",
-            )
+            pass
+        for attempt in range(2):
+            if "full" in parts:
+                break
+            try:
+                _collect_parts(self.qwen.chat_json(
+                    [{"role": "system", "content": prompts.ANSWER_SYSTEM}, {"role": "user", "content": user + RETRY_NUDGE}],
+                    self.s.model_answer, f"answer_retry{attempt + 1}", max_tokens=ANSWER_MAX_TOKENS,
+                    temperature=0.3, raw=True,
+                ), parts)
+            except (json.JSONDecodeError, ValueError):
+                pass
+        ans = _assemble(parts)
+        if True:
+            if not (ans.get("summary") or ans.get("programs")):
+                try:  # 원인 확인용: 모델이 실제로 보낸 글을 남김(키 등 비밀값 없음)
+                    log = self.s.hk_root / "logs"
+                    log.mkdir(parents=True, exist_ok=True)
+                    (log / f"answer_fail_{int(time.time())}.txt").write_text(
+                        f"Q: {q}\n--- stream ---\n{buf[:3000]}\n--- retry ---\n{json.dumps(ans, ensure_ascii=False)[:3000]}",
+                        encoding="utf-8")
+                except Exception:
+                    pass
+                ans = {"summary": "답을 정리하는 중에 문제가 생겼어요. 잠시 뒤 같은 질문을 다시 보내 주세요.",
+                       "can_answer": False, "programs": [], "quotes": [], "caution": [], "need_info": []}
         ans = validate.check(ans, {i + 1: m.text for i, m in enumerate(chosen)})
         t = time.time()
         fixed_n = langfix.fix(ans, self.qwen, self.s.model_answer)

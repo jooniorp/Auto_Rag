@@ -12,11 +12,28 @@ from .settings import Settings
 _TIMEOUT = httpx.Timeout(120.0, connect=20.0)
 
 
-def as_object(data) -> dict:
-    """JSON 모드인데도 가끔 [ {...} ] 목록으로 올 때가 있어 객체로 맞춘다."""
+def _unwrap(x):
+    """{"text": "{...JSON...}"}처럼 답 전체를 문자열로 한 번 더 감싸 오는 경우를 푼다(12-10 확인)."""
+    if (isinstance(x, dict) and isinstance(x.get("text"), str) and len(x) <= 3
+            and x["text"].lstrip().startswith(("{", "["))):  # {"text": ...} 또는 {"text": ..., "type": "text"}
+        try:
+            return _unwrap(json.loads(x["text"]))
+        except json.JSONDecodeError:
+            return x
+    return x
+
+
+def as_object(data, want: tuple[str, ...] = ()) -> dict:
+    """JSON 모드인데도 [ {...} ] 목록, {"text": "<JSON 문자열>"}로 감싸 올 때가 있어 객체로 맞춘다.
+    want를 주면 그 키 중 하나라도 가진 객체를 고른다(목록 첫 칸이 인용문뿐인 경우 대비)."""
+    data = _unwrap(data)
     if isinstance(data, list):
-        data = next((x for x in data if isinstance(x, dict)), {})
-    return data if isinstance(data, dict) else {}
+        items = [_unwrap(x) for x in data]
+        items = [x for x in items if isinstance(x, dict)]
+        data = next((x for x in items if any(k in x for k in want)), None) if want else None
+        if data is None:
+            data = {} if want else (items[0] if items else {})
+    return data if isinstance(data, dict) and (not want or any(k in data for k in want)) else {}
 
 
 RETRIES = 4
@@ -50,20 +67,22 @@ class QwenClient:
     def _log(self, step: str, model: str, sec: float, usage: dict | None) -> None:
         self.usage_log.append({"step": step, "model": model, "sec": round(sec, 2), **(usage or {})})
 
-    def chat_json(self, messages: list[dict], model: str, step: str, max_tokens: int = 2000) -> dict:
+    def chat_json(self, messages: list[dict], model: str, step: str, max_tokens: int = 2000,
+                  want: tuple[str, ...] = (), temperature: float = 0, raw: bool = False):
         body = {
             "model": model,
             "messages": messages,
             "response_format": {"type": "json_object"},
             "enable_thinking": False,
-            "temperature": 0,
+            "temperature": temperature,
             "max_tokens": max_tokens,
         }
         t = time.time()
         r = self._post(self.s.base_url + "/chat/completions", body)
         j = r.json()
         self._log(step, model, time.time() - t, j.get("usage"))
-        return as_object(json.loads(j["choices"][0]["message"]["content"]))
+        data = json.loads(j["choices"][0]["message"]["content"])
+        return data if raw else as_object(data, want)
 
     def chat_json_stream(self, messages: list[dict], model: str, step: str, max_tokens: int = 3000) -> Iterator[str]:
         """조각 문자열을 차례로 돌려준다. 끝나면 usage를 기록한다."""
@@ -78,33 +97,32 @@ class QwenClient:
             "stream_options": {"include_usage": True},
         }
         t = time.time()
-        usage = None
+        box: dict = {}  # 호출마다 따로(여러 스레드가 동시에 스트리밍해도 usage가 섞이지 않게)
         for attempt in range(RETRIES):
             with self.http.stream("POST", self.s.base_url + "/chat/completions", json=body) as r:
                 if r.status_code in RETRY_STATUS and attempt < RETRIES - 1:
                     time.sleep(_wait(r, attempt))
                     continue
                 r.raise_for_status()
-                yield from self._sse(r)
+                yield from self._sse(r, box)
                 break
-        self._log(step, model, time.time() - t, self._last_usage)
+        self._log(step, model, time.time() - t, box.get("usage"))
 
-    def _sse(self, r) -> Iterator[str]:
-        self._last_usage = None
-        if True:
-            for line in r.iter_lines():
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    break
-                j = json.loads(data)
-                if j.get("usage"):
-                    self._last_usage = j["usage"]
-                for ch in j.get("choices", []):
-                    piece = (ch.get("delta") or {}).get("content")
-                    if piece:
-                        yield piece
+    @staticmethod
+    def _sse(r, box: dict) -> Iterator[str]:
+        for line in r.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            j = json.loads(data)
+            if j.get("usage"):
+                box["usage"] = j["usage"]
+            for ch in j.get("choices", []):
+                piece = (ch.get("delta") or {}).get("content")
+                if piece:
+                    yield piece
 
     def rerank(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]]:
         body = {

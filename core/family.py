@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -27,6 +28,19 @@ class FamilyDoc:
     kind: str = "text"  # text | photo
     path: Path | None = None
     ocr_sec: float = 0.0
+
+    @property
+    def title(self) -> str:
+        """화면에 보일 이름: 파일명 대신 서류의 첫 제목 줄(안내 문구·'가상' 표시는 뺌)."""
+        for line in self.text.splitlines():
+            t = line.strip()
+            if not t or t.startswith((">", "※")) or "가상 문서" in t:
+                continue
+            t = re.sub(r"^[#\[\s]+|[\]\s]+$", "", t)
+            t = re.sub(r"\s*[(·]\s*(자녀 작성\s*·\s*)?가상\s*\)?\s*$", "", t).strip()
+            if t:
+                return t[:30]
+        return self.name
 
 
 def list_docs(root: Path, persona: str, ocr: Callable[[Path], tuple[str, float]] | None = None) -> list[FamilyDoc]:
