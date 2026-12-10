@@ -1,0 +1,26 @@
+# 비밀값
+.env
+.env.*
+!.env.example
+
+# 원문·색인·캐시 (용량·이용 조건 때문에 저장소에 넣지 않음)
+corpus/
+**/.autorag/
+ws_*/
+cache/
+tools/
+data_raw/
+archive/
+*.lance/
+
+# 실행 결과·로그
+runs/
+logs/
+data/replay/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.streamlit/secrets.toml
