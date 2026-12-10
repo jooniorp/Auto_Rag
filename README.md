@@ -5,6 +5,7 @@
 
 - 데모 영상(3분): 【당일 YouTube 링크】
 - 트랙: 자유 아이디어 · 개인 참가
+- 심사용 바로가기: [Qwen API·AutoRAG Agent 호출 위치](#3-qwen-api와-autorag-agent-호출-위치)
 
 ---
 
@@ -42,16 +43,35 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 신청 준비 카드 (신청처·도움 기관 표 조회, 기준일 표시)
 ```
 
-## 3. AutoRAG Agent 사용 위치
-| 위치 | 무엇을 | 코드 |
+## 3. Qwen API와 AutoRAG Agent 호출 위치
+질문 하나를 보내면 아래 순서로 호출됩니다. 화면의 단계 표시(⑤ 문구)로 영상에서도 호출 장면을 확인할 수 있습니다.
+
+### 질문 하나의 흐름
+| 순서 | 호출 | 무엇을 | 코드 | 화면에 보이는 문구 |
+|---|---|---|---|---|
+| 1 | **Qwen API** `qwen-vl-ocr` | 서류함의 사진 서류(카톡 사진 등) 글자 읽기 (처음 한 번, 결과 저장) | `core/vision.py` `ocr_image()` | 📷 사진 서류를 Qwen `qwen-vl-ocr`로 읽는 중 / ✅ Qwen API 호출 `qwen-vl-ocr` |
+| 2 | **AutoRAG** MCP `autorag.search` | 이 가족 메일만 검색(`datasourceIds` = mailcrawl 연결) | `core/pipeline.py` `mail_search()` → `core/mcp_client.py` `search()` | ✅ AutoRAG 메일 연결 검색(mailcrawl) |
+| 3 | **Qwen API** `qwen4-max` | 질문 정리: 서류·메일에서 사실·지역·시점 추출(JSON) | `core/pipeline.py` `Pipeline.run()` → `core/qwen.py` `chat_json()` | ✅ Qwen API 호출 `qwen4-max` — 질문 정리 |
+| 4 | **AutoRAG** MCP `autorag.search`, `autorag.grep` | 공식 문서 하이브리드 검색(dense + sparse + BM25), 시행일 등 정확 검색 | `core/pipeline.py` `Pipeline.run()` → `core/mcp_client.py` `search()`·`grep()` | ✅ AutoRAG 검색(MCP) |
+| 5 | **Qwen API** `qwen3-rerank` | 검색 결과 재정렬 | `core/qwen.py` `rerank()` | ✅ Qwen API 호출 `qwen3-rerank` — 재정렬 |
+| 6 | **Qwen API** `qwen4-max` (스트리밍) | 1차 답: 제도별 판정·이유·원문 인용(JSON) | `core/qwen.py` `chat_json_stream()` | ✅ Qwen API 호출 `qwen4-max` — 답변 작성 |
+| 7 | **AutoRAG Agent** | 1차 답 뒤 자동 실행. 근거를 더 찾아 1차 답을 확인·수정·보강 | `core/agent.py` `AgentRun` (`autorag search "<질문 + 서류 사실>" --mode local --json` 스트림), 화면 `app.py` `agent_panel()` | 🔎 AutoRAG Agent 검증 · AutoRAG Agent 호출 · @autorag/librarian 2.16.3 · Agent 두뇌 모델 `qwen4-max` |
+
+- **AutoRAG Agent의 두뇌 모델도 제공 Qwen API**입니다: `core/settings.py` `write_autorag_config()`가 AutoRAG 설정의 `model`·`queryDecomposition`·`jev`를 `qwen4-max` + 제공 API 주소로 씁니다.
+- Agent는 1차 확인(`preliminary`) → 수정(`revision`: ✓ 확인 / ✎ 수정 / ＋ 보강 / ✕ 철회, 이유와 출처 포함) → 최종 답 순서로 화면에 나타납니다. MCP `autorag.ask`는 최종 답만 돌려주므로 중간 과정을 보여 주려고 CLI 스트림을 읽습니다.
+- 사용 버전: **@autorag/librarian 2.16.3** (AutoRAG 2.x). 1.x는 쓰지 않습니다.
+
+### 그 밖의 호출
+| 호출 | 무엇을 | 코드 |
 |---|---|---|
-| 1차 답 이후 자동 검증 | `autorag search "<질문+서류 사실 요약>" --mode local --json` 스트림을 읽어 `preliminary`·`revision`·최종 답을 화면에 반영 | `core/agent.py` `AgentRun`, 화면 `app.py` `agent_panel()` |
-| 문서 검색 | AutoRAG MCP 서버(`autorag-mcp`)의 `autorag.search`·`autorag.grep`(시행일 등 정확 검색) | `core/mcp_client.py`, `core/pipeline.py` |
-| 메일 연결 | AutoRAG `mailcrawl` 데이터소스(가족별 메일 폴더)를 `autorag.search`의 `datasourceIds`로 그 가족 메일만 검색. "새 메일 반영하기"는 `autorag refresh` | `core/settings.py` `write_mail_config()`, `core/mailbox.py`, `core/pipeline.py` `mail_search()` |
-| 기관 공지 | AutoRAG `rss` 데이터소스(보건복지부 보도자료·공지·고시, 도봉구 공지·보도자료)에서 질문과 관련된 최근 공지 | `core/settings.py` `NEWS_FEEDS`, `core/pipeline.py` `news_search()` |
-| 색인 | `autorag lite refresh`로 공식 문서·지역 기관 자료를 색인, 새 파일만 증분 갱신 | (사전 준비, 명령만 사용) |
+| **Qwen API** `qwen4-max` | 가족 카드: 서류에서 이름·나이·상황·지역 자동 정리(서류가 바뀔 때만) | `core/profile.py` `build()` |
+| **Qwen API** `qwen4-max` | 답(1차 답·Agent 글)에 섞인 한자 단어를 한국어로(한자가 있을 때만) | `core/langfix.py` `fix()` |
+| **AutoRAG** MCP `autorag.search` (rss 연결) | 보건복지부·도봉구 RSS에서 질문과 관련된 최근 공지(판정 근거로는 쓰지 않음). 화면: ✅ AutoRAG 기관 공지 RSS 검색 | `core/pipeline.py` `news_search()` |
+| **AutoRAG** CLI `autorag refresh` | "새 메일 반영하기": 메일 연결 다시 색인 | `core/mailbox.py` `refresh()` |
+| **AutoRAG** CLI `autorag lite refresh` | 공식 문서·지역 기관 자료 색인(새 파일만 증분) | 사전 준비, 명령만 사용 |
 
 메일·RSS는 복지 문서 검색과 섞이지 않도록 별도 AutoRAG 작업 공간(`ws_mail`)과 MCP 프로세스로 돌립니다.
+모든 Qwen 호출은 대회 제공 API 키(`.env`의 `QWEN_EVENT_API_KEY`)와 주소로 나가며, 429·5xx에는 다시 시도합니다(`core/qwen.py`).
 
 영상 【당일 mm:ss】 구간에서 Agent가 1차 답을 수정하는 장면을 볼 수 있습니다.
 
