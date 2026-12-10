@@ -115,7 +115,7 @@ class Pipeline:
         yield Event("materials", "근거 정리", {
             "sec": timings["rerank"], "top_score": top_score, "low": top_score is not None and top_score < LOW_SCORE,
             "items": [{"no": i + 1, "source": m.source_line, "kind": m.kind, "region": m.region,
-                       "score": m.rerank_score, "text": m.text, "url": m.url} for i, m in enumerate(chosen)],
+                       "score": m.rerank_score, "text": m.text, "url": m.url, "license": m.license} for i, m in enumerate(chosen)],
         })
         if community:
             yield Event("community", "추가로 도움받을 곳", {

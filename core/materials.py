@@ -22,6 +22,7 @@ class Material:
     first_rank: int = 0
     rerank_score: float | None = None
     url: str = ""
+    license: str = ""  # 화면 표시용(모델에는 보내지 않음)
 
 
 def load_manifest(path: Path) -> dict[str, dict]:
@@ -95,10 +96,10 @@ def build(results: list[dict], manifest: dict[str, dict]) -> list[Material]:
             if info.get("institution"):
                 parts.append(f"기관: {info['institution']}")
             kogl = (info.get("kogl_type") or "").strip()
-            parts.append(f"공공누리 제{kogl}유형" if kogl.isdigit() else "이용 조건 확인 중")
+            license_ = f"공공누리 제{kogl}유형" if kogl.isdigit() else "공공누리 유형 확인 중"
             mats[key] = Material(
                 key, fname, "official", NATIONWIDE, title, " · ".join(parts), content,
-                [page] if page else [], rank, url=info.get("source_url", ""),
+                [page] if page else [], rank, url=info.get("source_url", ""), license=license_,
             )
     return sorted(mats.values(), key=lambda m: m.first_rank)
 

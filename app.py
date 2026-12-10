@@ -174,7 +174,8 @@ def render_answer(res: dict) -> None:
                 st.caption(f"[자료 {m['no']}] {m['source']}")
         st.divider()
         for m in res.get("materials", []):
-            st.markdown(f"**[자료 {m['no']}]** {m['source']}" + (f" · 재정렬 점수 {m['score']:.2f}" if m.get("score") else ""))
+            extra = [x for x in (m.get("license"), f"재정렬 점수 {m['score']:.2f}" if m.get("score") else "") if x]
+            st.markdown(f"**[자료 {m['no']}]** {m['source']}" + (f" ({', '.join(extra)})" if extra else ""))
     comm = res.get("community") or {}
     if comm.get("items") or comm.get("institutions"):
         with st.expander("🏠 추가로 도움받을 곳 (지역 기관 · 판정 근거 아님)"):
