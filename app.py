@@ -12,7 +12,7 @@ import time
 
 import streamlit as st
 
-from core import family
+from core import family, vision
 from core.agent import AgentRun, build_query
 from core.mcp_client import MCPClient
 from core.pipeline import Pipeline
@@ -85,15 +85,27 @@ with st.sidebar:
     persona = st.radio(
         "가족 선택", list(family.PERSONAS), format_func=lambda k: family.PERSONAS[k]["label"], key="persona"
     )
-    docs = family.list_docs(s.family_docs, persona)
+    unread = [p for p in family.image_files(s.family_docs, persona) if not vision.is_cached(s, p)]
+    if unread:
+        with st.spinner(f"📷 사진 서류 {len(unread)}장을 Qwen `{s.model_ocr}`로 읽는 중…"):
+            docs = family.list_docs(s.family_docs, persona, ocr=lambda p: vision.ocr_image(s, p))
+    else:
+        docs = family.list_docs(s.family_docs, persona, ocr=lambda p: vision.ocr_image(s, p))
     seen = st.session_state.setdefault("seen_files", {})
     if persona not in seen:
         seen[persona] = family.snapshot(docs)
     new_files = [d.name for d in docs if d.name not in seen[persona]]
     for d in docs:
-        with st.expander(("🆕 " if d.name in new_files else "📄 ") + d.name):
-            st.caption("가상 서류")
-            st.markdown(d.text)
+        icon = "🆕 " if d.name in new_files else ("📷 " if d.kind == "photo" else "📄 ")
+        with st.expander(icon + d.name):
+            if d.kind == "photo":
+                st.image(str(d.path), use_container_width=True)
+                took = f" ({d.ocr_sec:.1f}초)" if d.ocr_sec else ""
+                st.caption(f"카톡으로 받은 사진(가상) · Qwen `{s.model_ocr}`로 읽은 글자{took}")
+                st.text(d.text)
+            else:
+                st.caption("가상 서류")
+                st.markdown(d.text)
     if new_files:
         st.success(f"새 서류 도착: {', '.join(new_files)}")
         if st.button("새 서류 반영하기"):
@@ -199,6 +211,9 @@ def run_pipeline(q: str) -> dict:
         for ev in pipe.run(q, persona, today()):
             if ev.kind == "step" and ev.name == "서류 확인":
                 st.write(f"✅ 부모님 서류 확인 — {', '.join(ev.data['files'])}")
+                for ph in ev.data.get("photos", []):
+                    how = f"{ph['sec']:.1f}초" if ph["sec"] else "이미 읽음"
+                    st.write(f"✅ Qwen API 호출 `{ev.data['ocr_model']}` — 사진 서류 {ph['name']} 글자 읽기 ({how})")
             elif ev.kind == "extract":
                 st.write(f"✅ Qwen API 호출 `{ev.data['model']}` — 질문 정리 ({ev.data['sec']:.1f}초)")
                 res["extract"] = ev.data["extract"]

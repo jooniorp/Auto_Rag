@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from . import family, materials, prompts, validate
+from . import family, langfix, materials, prompts, validate, vision
 from .mcp_client import MCPClient
 from .qwen import QwenClient, as_object
 from .settings import Settings
@@ -39,9 +39,10 @@ class Pipeline:
         t0 = time.time()
         timings: dict[str, float] = {}
         persona_info = family.PERSONAS.get(persona, {})
-        docs = family.list_docs(self.s.family_docs, persona)
+        docs = family.list_docs(self.s.family_docs, persona, ocr=lambda p: vision.ocr_image(self.s, p))
         personal = family.docs_block(docs)
-        yield Event("step", "서류 확인", {"files": [d.name for d in docs]})
+        photos = [{"name": d.name, "sec": d.ocr_sec} for d in docs if d.kind == "photo"]
+        yield Event("step", "서류 확인", {"files": [d.name for d in docs], "photos": photos, "ocr_model": self.s.model_ocr})
 
         q = question.strip()
         if len(q) <= 15 and _GREETING.search(q):
@@ -152,6 +153,11 @@ class Pipeline:
                 self.s.model_answer, "answer_retry",
             )
         ans = validate.check(ans, {i + 1: m.text for i, m in enumerate(chosen)})
+        t = time.time()
+        fixed_n = langfix.fix(ans, self.qwen, self.s.model_answer)
+        if fixed_n:
+            timings["langfix"] = time.time() - t
+            ans["_langfix"] = fixed_n
         timings["total"] = time.time() - t0
         yield Event("answer", "답변", {"answer": ans, "model": self.s.model_answer, "sec": timings["answer"]})
         yield Event("done", "done", {"timings": {k: round(v, 2) for k, v in timings.items()},

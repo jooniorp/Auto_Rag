@@ -19,7 +19,7 @@ class MCPError(RuntimeError):
 
 
 class MCPClient:
-    def __init__(self, s: Settings, config_path: Path, agent: bool = True):
+    def __init__(self, s: Settings, config_path: Path, agent: bool = True, cwd: Path | None = None):
         env = autorag_env(s, config_path)
         env["AUTORAG_MCP_READ_ONLY"] = "1"
         if agent:
@@ -28,7 +28,7 @@ class MCPClient:
         entry = s.autorag_pkg / "mcp" / "index.js"
         self.proc = subprocess.Popen(
             [str(node), str(entry)],
-            cwd=str(s.ws_dense),
+            cwd=str(cwd or s.ws_dense),
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -102,9 +102,12 @@ class MCPClient:
             raise MCPError(json.dumps(data, ensure_ascii=False)[:500])
         return data
 
-    def search(self, query: str, top_k: int = 20) -> list[dict]:
+    def search(self, query: str, top_k: int = 20, datasource_ids: list[str] | None = None) -> list[dict]:
         t = time.time()
-        data = self.call("autorag.search", {"query": query, "topK": top_k, "includeFullContent": True})
+        args = {"query": query, "topK": top_k, "includeFullContent": True}
+        if datasource_ids:
+            args["datasourceIds"] = datasource_ids
+        data = self.call("autorag.search", args)
         self.last_search_sec = time.time() - t
         return data.get("results", [])
 

@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
+
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+TEXT_EXT = {".md", ".txt"}
 
 # 모두 가상 인물. 지역은 시·도 + 구로 적는다(부산 중구 같은 같은 이름 구를 걸러 내기 위해).
 PERSONAS = {
@@ -17,19 +21,31 @@ class FamilyDoc:
     name: str
     text: str
     mtime: float
+    kind: str = "text"  # text | photo
+    path: Path | None = None
+    ocr_sec: float = 0.0
 
 
-def list_docs(root: Path, persona: str) -> list[FamilyDoc]:
+def list_docs(root: Path, persona: str, ocr: Callable[[Path], tuple[str, float]] | None = None) -> list[FamilyDoc]:
+    """텍스트 서류는 그대로, 사진 서류는 ocr(path)로 글자를 읽는다(ocr이 없으면 사진은 건너뜀)."""
     folder = root / persona
     docs = []
     for p in sorted(folder.glob("*")):
-        if p.is_file() and p.suffix.lower() in {".md", ".txt"}:
-            docs.append(FamilyDoc(p.name, p.read_text(encoding="utf-8"), p.stat().st_mtime))
+        if not p.is_file():
+            continue
+        ext = p.suffix.lower()
+        if ext in TEXT_EXT:
+            docs.append(FamilyDoc(p.name, p.read_text(encoding="utf-8"), p.stat().st_mtime, path=p))
+        elif ext in IMAGE_EXT and ocr is not None:
+            text, sec = ocr(p)
+            docs.append(FamilyDoc(p.name, text, p.stat().st_mtime, kind="photo", path=p, ocr_sec=sec))
     return docs
 
 
 def docs_block(docs: list[FamilyDoc]) -> str:
-    return "\n\n".join(f"<서류 파일: {d.name}>\n{d.text.strip()}" for d in docs)
+    def head(d: FamilyDoc) -> str:
+        return f"<서류 파일: {d.name}" + (" (사진을 글자로 읽은 것)" if d.kind == "photo" else "") + ">"
+    return "\n\n".join(f"{head(d)}\n{d.text.strip()}" for d in docs)
 
 
 def snapshot(docs: list[FamilyDoc]) -> dict[str, float]:

@@ -33,6 +33,7 @@ class Settings:
     model_answer: str
     model_agent: str
     model_rerank: str
+    model_ocr: str = "qwen-vl-ocr"
 
     @property
     def api_key(self) -> str:
@@ -81,6 +82,18 @@ class Settings:
         return self.npm_global / "node_modules" / "@autorag" / "librarian" / "dist"
 
     @property
+    def family_mail(self) -> Path:
+        return self.hk_root / "family_mail"
+
+    @property
+    def ws_mail(self) -> Path:
+        return self.hk_root / "ws_mail"
+
+    @property
+    def mailcrawl_bin(self) -> Path:
+        return self.npm_global / "mailcrawl.cmd"
+
+    @property
     def runs_dir(self) -> Path:
         d = REPO_ROOT / "runs"
         d.mkdir(exist_ok=True)
@@ -98,6 +111,7 @@ def get_settings() -> Settings:
         model_answer=env.get("QWEN_MODEL_ANSWER", "qwen4-max"),
         model_agent=env.get("QWEN_MODEL_AGENT", "qwen4-max"),
         model_rerank=env.get("QWEN_MODEL_RERANK", "qwen3-rerank"),
+        model_ocr=env.get("QWEN_MODEL_OCR", "qwen-vl-ocr"),
     )
 
 
@@ -133,6 +147,44 @@ def write_autorag_config(s: Settings) -> Path:
         "permissionMode": "readonly",
     }
     path = s.autorag_home / "config_app.json"
+    path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def mail_source_id(persona: str) -> str:
+    return f"mail_{persona}"
+
+
+def write_mail_config(s: Settings, personas: list[str]) -> Path:
+    """메일 연결용 AutoRAG 설정: 가족별 메일 폴더(.eml)를 mailcrawl 데이터 출처로 붙인다.
+
+    복지 문서 검색과 섞이지 않도록 작업 폴더(ws_mail)와 MCP 프로세스를 따로 쓴다.
+    """
+    empty = s.ws_mail / "empty"
+    empty.mkdir(parents=True, exist_ok=True)
+    cfg = json.loads((s.autorag_home / "config_app.json").read_text(encoding="utf-8"))
+    cfg.update({
+        "searchPaths": [empty.as_posix()],
+        "workspacePath": s.ws_mail.as_posix(),
+        "memoryPath": (s.autorag_home / "memory_mail.json").as_posix(),
+        "datasources": {},
+    })
+    for p in personas:
+        folder = s.family_mail / p
+        folder.mkdir(parents=True, exist_ok=True)
+        cfg["datasources"][mail_source_id(p)] = {
+            "type": "mailcrawl",
+            "instanceId": p,
+            "pollingIntervalMs": 0,
+            "connector": {
+                "source": "files",
+                "paths": [folder.as_posix()],
+                "account": p,
+                "dataDir": (s.ws_mail / "mailcrawl" / p).as_posix(),
+                "binaryPath": s.mailcrawl_bin.as_posix(),
+            },
+        }
+    path = s.autorag_home / "config_mail.json"
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 
