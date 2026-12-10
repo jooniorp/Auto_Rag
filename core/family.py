@@ -10,9 +10,13 @@ TEXT_EXT = {".md", ".txt"}
 
 # 모두 가상 인물. 지역은 시·도 + 구로 적는다(부산 중구 같은 같은 이름 구를 걸러 내기 위해).
 PERSONAS = {
-    "persona_c_gangbuk": {"label": "강북구 할머니 최복례 (가상, 100세)", "region": "서울특별시 강북구", "who": "할머니"},
-    "persona_a_junggu": {"label": "중구 어머니 이순옥 (가상, 77세)", "region": "서울특별시 중구", "who": "어머니"},
-    "persona_b_dobong": {"label": "도봉구 부모님 박영철 (가상, 장기요양 3등급)", "region": "서울특별시 도봉구", "who": "부모님"},
+    # 화면 카드 순서 = 이 순서(할머니 → 어머니 → 아버지)
+    "persona_c_gangbuk": {"label": "강북구 할머니 최복례 (가상, 100세)", "region": "서울특별시 강북구", "who": "할머니",
+                          "name": "최복례", "facts": "100세 · 아들 내외와 함께 사심", "avatar": "👵"},
+    "persona_a_junggu": {"label": "중구 어머니 이순옥 (가상, 77세)", "region": "서울특별시 중구", "who": "어머니",
+                         "name": "이순옥", "facts": "77세 · 퇴원 후 혼자 계심", "avatar": "👩‍🦳"},
+    "persona_b_dobong": {"label": "도봉구 아버지 박영철 (가상, 82세)", "region": "서울특별시 도봉구", "who": "아버지",
+                         "name": "박영철", "facts": "82세 · 장기요양 3등급", "avatar": "👴"},
 }
 
 

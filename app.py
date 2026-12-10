@@ -45,6 +45,16 @@ h1, h2, h3, h4 { font-family: "Gowun Batang", "Batang", serif !important; color:
 .rev-after { background: #FFF3C4; padding: .1rem .3rem; border-radius: 3px; }
 .foot { font-size: .9rem; color: #5B6873; }
 @media (prefers-reduced-motion: reduce) { .stamp { transform: none; } }
+.pick-title, .ask-title { font-family: "Gowun Batang", serif; font-size: 1.25rem; font-weight: 700; color: #1F2A33; margin: 1.1rem 0 .5rem 0; }
+.fam-card { display: flex; gap: .9rem; align-items: center; background: #FFFFFF; border: 1px solid #D5DDD3; border-radius: 14px; padding: .9rem 1rem; min-height: 128px; }
+.fam-card.fam-on { border: 2px solid #2D5D7B; background: #EEF3F6; }
+.fam-avatar { flex: none; width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 2.2rem; }
+.fam-할머니 { background: #F3E6D8; } .fam-어머니 { background: #E3ECE4; } .fam-아버지 { background: #E2E8EF; }
+.fam-role { font-family: "Gowun Batang", serif; font-size: 1.45rem; font-weight: 700; color: #1F2A33; line-height: 1.2; }
+.fam-new { font-family: "Pretendard Variable", Pretendard, sans-serif; font-size: .8rem; font-weight: 600; color: #A3670A; background: #FFF3C4; border-radius: 999px; padding: .1rem .5rem; margin-left: .5rem; vertical-align: middle; }
+.fam-name { font-size: 1rem; color: #1F2A33; margin-top: .2rem; }
+.fam-region { font-size: .9rem; color: #5B6770; }
+.fam-count { font-size: .88rem; color: #5B6770; margin-top: .25rem; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -88,10 +98,10 @@ def today() -> str:
 # ---------------- 사이드바: 가족 서류함 ----------------
 s, cfg, pipe = engine()
 with st.sidebar:
-    st.markdown("### 📂 부모님 서류함")
-    persona = st.radio(
-        "가족 선택", list(family.PERSONAS), format_func=lambda k: family.PERSONAS[k]["label"], key="persona"
-    )
+    persona = st.session_state.setdefault("persona", next(iter(family.PERSONAS)))
+    P = family.PERSONAS[persona]
+    st.markdown(f"### 📂 {P['who']} {P['name']}님의 서류함")
+    st.caption(f"{P['region']} · 가상 인물")
     unread = [p for p in family.image_files(s.family_docs, persona) if not vision.is_cached(s, p)]
     if unread:
         with st.spinner(f"📷 사진 서류 {len(unread)}장을 Qwen `{s.model_ocr}`로 읽는 중…"):
@@ -154,6 +164,47 @@ with st.sidebar:
 st.markdown('<div class="app-title">부모님 서류함 복지 사서</div>', unsafe_allow_html=True)
 st.markdown('<div class="app-lede">부모님 서류를 먼저 읽고, 공식 문서 원문을 근거로 받을 수 있는 복지를 찾아 드려요. 먼저 빠르게 답하고, AutoRAG Agent가 근거를 더 찾아 답을 확인하고 고쳐요.</div>', unsafe_allow_html=True)
 
+
+
+def pick_family(pid: str) -> None:
+    st.session_state["persona"] = pid
+
+
+def family_counts(pid: str) -> dict:
+    folder = s.family_docs / pid
+    names = [p.name for p in folder.glob("*") if p.is_file() and p.suffix.lower() in family.TEXT_EXT | family.IMAGE_EXT]
+    photos = len(family.image_files(s.family_docs, pid))
+    mails = mailbox.list_mails(s, pid)
+    seen_f = st.session_state.get("seen_files", {}).get(pid)
+    seen_m = st.session_state.get("seen_mail", {}).get(pid)
+    new = (sum(n not in seen_f for n in names) if seen_f is not None else 0) +           (sum(seen_m.get(m.name) != m.mtime for m in mails) if seen_m is not None else 0)
+    return {"docs": len(names) - photos, "photos": photos, "mails": len(mails), "new": new}
+
+
+st.markdown('<div class="pick-title">어느 분의 서류함을 볼까요?</div>', unsafe_allow_html=True)
+card_cols = st.columns(len(family.PERSONAS))
+for col, (pid, P) in zip(card_cols, family.PERSONAS.items()):
+    c = family_counts(pid)
+    chosen = pid == persona
+    parts = [f"📄 서류 {c['docs']}"]
+    if c["photos"]:
+        parts.append(f"📷 사진 {c['photos']}")
+    parts.append(f"✉️ 메일 {c['mails']}")
+    new = f'<span class="fam-new">🆕 새로 온 것 {c["new"]}</span>' if c["new"] else ""
+    with col.container(key=f"fam_{pid}"):
+        st.markdown(
+            f'<div class="fam-card{" fam-on" if chosen else ""}">'
+            f'<div class="fam-avatar fam-{esc(P["who"])}">{P["avatar"]}</div>'
+            f'<div class="fam-body"><div class="fam-role">{esc(P["who"])}{new}</div>'
+            f'<div class="fam-name">{esc(P["name"])} · {esc(P["facts"])}</div>'
+            f'<div class="fam-region">{esc(P["region"])}</div>'
+            f'<div class="fam-count">{" · ".join(parts)}</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        st.button("✓ 보고 있어요" if chosen else f"{P['who']} 서류함 열기", key=f"pick_{pid}",
+                  on_click=pick_family, args=(pid,), disabled=chosen, use_container_width=True)
+
+st.markdown(f'<div class="ask-title">{esc(family.PERSONAS[persona]["who"])}에 대해 물어보세요</div>', unsafe_allow_html=True)
 cols = st.columns(len(EXAMPLES[persona]) + 1)
 clicked = None
 for i, ex in enumerate(EXAMPLES[persona]):
