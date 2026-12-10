@@ -87,6 +87,7 @@ def main() -> None:
             key = "처음 기록" if old is None else ("그대로" if old["hash"] == h else "바뀜")
             report[key].append(f"{md_path.name} ← {url}")
 
+    state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
     for k, items in report.items():
         print(f"[{k}] {len(items)}건")

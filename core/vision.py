@@ -47,8 +47,13 @@ def ocr_image(s: Settings, path: Path) -> tuple[str, float]:
         "max_tokens": 2000,
     }
     t = time.time()
-    r = httpx.post(s.base_url + "/chat/completions", json=body,
-                   headers={"Authorization": f"Bearer {s.api_key}"}, timeout=httpx.Timeout(120.0, connect=20.0))
+    for attempt in range(4):  # 429(요청 많음)·5xx면 1.5·3·6초 쉬고 다시(Agent와 겹칠 때)
+        r = httpx.post(s.base_url + "/chat/completions", json=body,
+                       headers={"Authorization": f"Bearer {s.api_key}"}, timeout=httpx.Timeout(120.0, connect=20.0))
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+            time.sleep(1.5 * (2 ** attempt))
+            continue
+        break
     r.raise_for_status()
     text = r.json()["choices"][0]["message"]["content"].strip()
     cache.write_text(text, encoding="utf-8")

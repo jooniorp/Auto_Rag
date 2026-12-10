@@ -49,7 +49,14 @@ def check(answer: dict, materials_text: dict[int, str]) -> dict:
 
     progs = []
     for p in answer.get("programs") or []:
-        cites = [c for c in (p.get("citations") or []) if isinstance(c, int) and c in materials_text]
+        cites = []
+        for c in p.get("citations") or []:  # 모델이 "1"처럼 문자열로 줄 때도 받아 준다
+            try:
+                c = int(str(c).strip().strip("[]"))
+            except ValueError:
+                continue
+            if c in materials_text and c not in cites:
+                cites.append(c)
         if not cites:
             continue
         p["citations"] = cites

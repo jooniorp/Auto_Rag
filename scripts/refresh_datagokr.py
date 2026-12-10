@@ -249,11 +249,13 @@ def main() -> None:
         md_path = out / f"datagokr_{kind}_{sid.lower()}.md"
         if md_path.exists() and same_doc(md_path.read_text(encoding="utf-8"), md):
             continue  # 다시 받아 봤지만 내용이 같음(수집일·공백만 다름) → 파일을 건드리지 않아 다시 색인하지 않음
+        (raw / f"{kind}_detail").mkdir(parents=True, exist_ok=True)
         (raw / f"{kind}_detail" / f"{sid}.xml").write_bytes(xml)
         md_path.write_text(md, encoding="utf-8", newline="\n")
         changed.append(sid)
         time.sleep(0.2)
 
+    raw.mkdir(parents=True, exist_ok=True)
     (raw / "state.json").write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"상세 조회 {api.calls['detail']}회 · 내용이 바뀐 문서 {len(changed)}건: {', '.join(changed[:20])}")
 

@@ -32,6 +32,21 @@ class Event:
 NL = "\n"
 
 
+def _texts(node) -> list[str]:
+    """grep 결과(중첩 dict/list)에서 "text" 값만 순서대로 모은다."""
+    out: list[str] = []
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "text" and isinstance(v, str):
+                out.append(v.strip())
+            else:
+                out.extend(_texts(v))
+    elif isinstance(node, list):
+        for v in node:
+            out.extend(_texts(v))
+    return out
+
+
 class Pipeline:
     def __init__(self, s: Settings, mcp: MCPClient, qwen: QwenClient, mail: MCPClient | None = None):
         self.s, self.mcp, self.qwen, self.mail = s, mcp, qwen, mail
@@ -89,20 +104,31 @@ class Pipeline:
         today = today or dt.date.today().isoformat()
         t0 = time.time()
         timings: dict[str, float] = {}
+        usage_from = len(self.qwen.usage_log)  # 이번 질문의 호출만 돌려주기 위해(앱 전체 누적 방지)
         persona_info = family.PERSONAS.get(persona, {})
         docs = family.list_docs(self.s.family_docs, persona, ocr=lambda p: vision.ocr_image(self.s, p))
         personal = family.docs_block(docs)
-        # 지역은 서류에서 자동으로 뽑은 값(가족 카드와 같은 값, 캐시) → 없으면 ① 질문 정리 값
-        prof = profile.build(self.s, self.qwen, persona, lambda p: vision.ocr_image(self.s, p))
-        mail_job = self._bg.submit(self.mail_search, persona, question) if self.mail else None
-        news_job = self._bg.submit(self.news_search, prof.get("region"), question) if self.mail else None
         photos = [{"name": d.name, "sec": d.ocr_sec} for d in docs if d.kind == "photo"]
         yield Event("step", "서류 확인", {"files": [d.name for d in docs], "photos": photos, "ocr_model": self.s.model_ocr})
 
         q = question.strip()
-        if len(q) <= 15 and _GREETING.search(q):
+        if len(q) <= 15 and _GREETING.search(q):  # 인사에는 메일·RSS 검색도 하지 않음
             yield Event("done", "fixed", {"reply": prompts.FIXED_REPLIES["chitchat"], "intent": "chitchat"})
             return
+
+        # 지역은 서류에서 자동으로 뽑은 값(가족 카드와 같은 값, 캐시) → 없으면 ① 질문 정리 값
+        prof = profile.build(self.s, self.qwen, persona, lambda p: vision.ocr_image(self.s, p))
+        mail_job = self._bg.submit(self.mail_search, persona, question) if self.mail else None
+        news_job = self._bg.submit(self.news_search, prof.get("region"), question) if self.mail else None
+
+        # 메일은 ① 질문 정리 전에 합친다: 새 메일 내용이 검색어(search_query)와 Agent 질문에도 들어가도록
+        if mail_job is not None:
+            mail = mail_job.result()
+            timings["mail"] = mail["sec"]
+            if mail["items"]:
+                personal += "\n\n" + "\n\n".join(
+                    f"<메일: {m['subject']} (보낸 곳 {m['from']}, {m['date']})>\n{m['text']}" for m in mail["items"])
+            yield Event("step", "메일 검색", mail)
 
         # ① 질문 정리
         t = time.time()
@@ -118,14 +144,6 @@ class Pipeline:
         if intent != "welfare":
             yield Event("done", "fixed", {"reply": prompts.FIXED_REPLIES.get(intent, prompts.FIXED_REPLIES["out_of_scope"]), "intent": intent})
             return
-
-        if mail_job is not None:
-            mail = mail_job.result()
-            timings["mail"] = mail["sec"]
-            if mail["items"]:
-                personal += "\n\n" + "\n\n".join(
-                    f"<메일: {m['subject']} (보낸 곳 {m['from']}, {m['date']})>\n{m['text']}" for m in mail["items"])
-            yield Event("step", "메일 검색", mail)
 
         if news_job is not None:
             news = news_job.result()
@@ -174,8 +192,7 @@ class Pipeline:
             for m in [c for c in chosen if c.kind == "official"][:3]:
                 try:
                     g = self.mcp.grep(r"적용시점|시행일|부터 시행|기준연도", glob=f"*{m.file}*")
-                    lines = json.dumps(g, ensure_ascii=False)
-                    hits = re.findall(r'"text":\s*"([^"]{5,200})"', lines)[:3]
+                    hits = [t[:200] for t in _texts(g) if len(t) >= 5][:3]  # 따옴표가 든 줄도 그대로
                     if hits:
                         m.text += "\n[정확 검색] " + " / ".join(hits)
                 except Exception:
@@ -232,4 +249,4 @@ class Pipeline:
         timings["total"] = time.time() - t0
         yield Event("answer", "답변", {"answer": ans, "model": self.s.model_answer, "sec": timings["answer"]})
         yield Event("done", "done", {"timings": {k: round(v, 2) for k, v in timings.items()},
-                                     "usage": list(self.qwen.usage_log), "extract": ext})
+                                     "usage": self.qwen.usage_log[usage_from:], "extract": ext})

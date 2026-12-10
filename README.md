@@ -95,8 +95,8 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 3. 임베딩 서버 2개 실행 (켜 두면 검색 1번이 약 2초, 없으면 느려짐)
 ```powershell
 cd $env:HK_ROOT\ws_dense\.autorag\minsync
-..in\minsync.exe serve --idle-timeout 0
-..in\minsync.exe serve --sparse --idle-timeout 0   # 다른 창에서
+..\bin\minsync.exe serve --idle-timeout 0
+..\bin\minsync.exe serve --sparse --idle-timeout 0   # 다른 창에서
 ```
 4. 앱 실행 (앱이 `.env`로 AutoRAG 설정 파일을 만들고 MCP 서버를 띄움)
 ```powershell

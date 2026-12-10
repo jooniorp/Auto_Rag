@@ -371,8 +371,12 @@ if question:
     with st.chat_message("user"):
         st.markdown(question)
     with st.chat_message("assistant"):
-        res = run_pipeline(question)
-    st.session_state["result"] = res
+        try:
+            res = run_pipeline(question)
+        except Exception as e:  # 시연 중 API 오류가 나도 트레이스백 대신 안내
+            st.error(f"답을 만드는 중 문제가 생겼어요 ({type(e).__name__}). 잠시 뒤 같은 질문을 다시 보내 주세요.")
+            res = {}
+    st.session_state["result"] = res or None
     if res.get("answer") and not res.get("fixed"):
         who = family.PERSONAS[persona]["who"]
         st.session_state["agent"] = {

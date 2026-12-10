@@ -40,7 +40,10 @@ def list_docs(root: Path, persona: str, ocr: Callable[[Path], tuple[str, float]]
         if ext in TEXT_EXT:
             docs.append(FamilyDoc(p.name, p.read_text(encoding="utf-8"), p.stat().st_mtime, path=p))
         elif ext in IMAGE_EXT and ocr is not None:
-            text, sec = ocr(p)
+            try:
+                text, sec = ocr(p)
+            except Exception as e:  # 사진 하나를 못 읽어도 서류함 전체가 멈추지 않게
+                text, sec = f"(사진을 아직 읽지 못했어요: {type(e).__name__}. 잠시 뒤 '서류함 다시 읽기'를 눌러 주세요)", 0.0
             docs.append(FamilyDoc(p.name, text, p.stat().st_mtime, kind="photo", path=p, ocr_sec=sec))
     return docs
 

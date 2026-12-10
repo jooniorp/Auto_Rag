@@ -57,12 +57,17 @@ class MCPClient:
             q = self._waiters.get(msg.get("id"))
             if q is not None:
                 q.put(msg)
+        # 서버가 죽으면(stdout 끝) 기다리던 요청을 시간 초과까지 붙잡지 않고 바로 실패시킨다
+        for q in list(self._waiters.values()):
+            q.put({"error": "autorag-mcp 프로세스가 종료됨"})
 
     def _send(self, payload: dict) -> None:
         self.proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
         self.proc.stdin.flush()
 
     def _request(self, method: str, params: dict, timeout: float) -> dict:
+        if self.proc.poll() is not None:
+            raise MCPError(f"autorag-mcp 프로세스가 종료됨(exit {self.proc.returncode})")
         with self._lock:
             self._next_id += 1
             rid = self._next_id
