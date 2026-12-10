@@ -155,6 +155,7 @@ Windows 기준입니다. 모든 데이터·도구는 `HK_ROOT` 폴더(예: `C:\U
 **1. 도구 설치**: Python 3.10+, Node 24(`$HK_ROOT\tools\node24`에 압축 해제), AutoRAG 2.16.3와 mailcrawl
 ```powershell
 $env:HK_ROOT = "C:\Users\<사용자>\hk"
+$env:PATH = "$env:HK_ROOT\tools\node24;$env:PATH"   # 이후 명령도 모두 이 창에서
 & "$env:HK_ROOT\tools\node24\npm.cmd" i -g --prefix "$env:HK_ROOT\tools\npm-global" @autorag/librarian@2.16.3 @nomadamas/mailcrawl
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
