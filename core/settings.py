@@ -105,7 +105,7 @@ def get_settings() -> Settings:
     load_env()
     env = os.environ
     return Settings(
-        hk_root=Path(env.get("HK_ROOT", "C:/Users/Jonnior_P/hk")),
+        hk_root=Path(env.get("HK_ROOT") or Path.home() / "hk"),
         base_url=env["QWEN_BASE_URL"].rstrip("/"),
         key_env=env.get("QWEN_KEY_ENV", "QWEN_EVENT_API_KEY"),
         model_extract=env.get("QWEN_MODEL_EXTRACT", "qwen4-max"),

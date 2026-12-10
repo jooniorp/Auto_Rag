@@ -24,3 +24,6 @@ __pycache__/
 .venv/
 venv/
 .streamlit/secrets.toml
+
+# 이 PC 전용 실행 설정
+.claude/
