@@ -1,4 +1,4 @@
-"""평가셋(hk/prep/eval/eval_v2.jsonl)으로 1차 답(파이프라인)과 AutoRAG Agent를 채점한다.
+"""평가셋(prep/eval/eval_v2.jsonl)으로 1차 답(파이프라인)과 AutoRAG Agent를 채점한다.
 
 결정적 지표만 계산한다(Qwen 심판·사람 검수는 하지 않음):
 - intent 정확도, 답함/거절(can_answer) 정확도
@@ -175,7 +175,8 @@ def main() -> None:
     a = ap.parse_args()
 
     s = get_settings()
-    rows = [json.loads(l) for l in open(s.hk_root / "prep" / "eval" / "eval_v2.jsonl", encoding="utf-8")]
+    src = Path(__file__).resolve().parents[1] / "prep" / "eval" / "eval_v2.jsonl"  # 저장소에 포함
+    rows = [json.loads(l) for l in open(src, encoding="utf-8")]
     if a.split != "all":
         rows = [r for r in rows if r["split"] == a.split]
     if a.ids:

@@ -150,24 +150,49 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 - 한계: 53문항이라 신뢰구간이 넓고(±13%p 안팎), Agent는 1회씩만 돌렸습니다(같은 문항 3회 반복은 시간상 생략).
 
 ## 8. 실행 방법
-준비물: Windows, Node 24, AutoRAG 2.16.3(`npm i -g @autorag/librarian@2.16.3`), Python 3.10+ 가상환경(streamlit 등 `requirements.txt`).
+Windows 기준입니다. 모든 데이터·도구는 `HK_ROOT` 폴더(예: `C:\Users\<사용자>\hk`) 아래에 둡니다. PowerShell에서 저장소 폴더 기준으로 실행합니다.
 
-1. `.env`에 키 넣기 (예시는 `.env.example`, 값은 저장소에 넣지 않음)
-2. 공식 문서를 `$HK_ROOT\corpus\`에 받기 (출처 링크·sha256은 이 저장소의 `prep/manifest.csv`) → `autorag lite refresh --json`으로 색인
-   - 가족 서류함(가상)은 `$HK_ROOT\family_docs\<가족>\`, 메일 연결 데이터는 `$HK_ROOT\ws_mail\`에 둡니다. 원문 PDF와 가상 데이터는 저장소에 넣지 않았습니다.
-3. 임베딩 서버 2개 실행 (켜 두면 검색 1번이 약 1.4초, 없으면 느려짐)
+**1. 도구 설치**: Python 3.10+, Node 24(`$HK_ROOT\tools\node24`에 압축 해제), AutoRAG 2.16.3와 mailcrawl
 ```powershell
-cd $env:HK_ROOT\ws_dense\.autorag\minsync
-..\bin\minsync.exe serve --idle-timeout 0
-..\bin\minsync.exe serve --sparse --idle-timeout 0   # 다른 창에서
+$env:HK_ROOT = "C:\Users\<사용자>\hk"
+& "$env:HK_ROOT\tools\node24\npm.cmd" i -g --prefix "$env:HK_ROOT\tools\npm-global" @autorag/librarian@2.16.3 @nomadamas/mailcrawl
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
-4. 앱 실행 (앱이 `.env`로 AutoRAG 설정 파일을 만들고 MCP 서버를 띄움)
-```powershell
-python -m streamlit run app.py
-```
-평가: `python scripts/eval_run.py --split all --workers 3 --agent report` (결과는 `runs/eval_*/summary.md`)
 
-터미널에서 엔진만 시험: `python try_question.py persona_c_gangbuk "할머니가 올해 100세가 되셨는데 강북구에서 받을 수 있는 지원이 뭐예요?"`
+**2. `.env` 만들기**: `.env.example`을 복사해 `QWEN_EVENT_API_KEY`(대회 제공 키), `QWEN_BASE_URL`, `HK_ROOT`를 채웁니다. 키는 저장소에 올리지 않습니다.
+
+**3. 데이터 놓기**
+```powershell
+Copy-Item -Recurse sample_data\family_docs "$env:HK_ROOT\family_docs"   # 가상 가족 3명의 서류함
+Copy-Item -Recurse sample_data\family_mail "$env:HK_ROOT\family_mail"   # 가상 병원 메일
+```
+공식 문서는 `prep/manifest.csv`의 `source_url`에서 받아 `$env:HK_ROOT\corpus\`에 `file` 이름으로 저장합니다(`sha256`으로 확인).
+
+**4. 공식 문서 색인** (처음 한 번, AutoRAG가 임베딩 모델을 받으므로 수 분 걸림)
+```powershell
+.venv\Scripts\python.exe -c "from core.settings import get_settings, write_autorag_config; print(write_autorag_config(get_settings()))"
+$env:AUTORAG_HOME = "$env:HK_ROOT\.autorag_home"; $env:AUTORAG_CONFIG = "$env:AUTORAG_HOME\config_app.json"
+& "$env:HK_ROOT\tools\npm-global\autorag.cmd" lite refresh --json
+```
+
+**5. 임베딩 서버 2개 켜기** (창 2개, 켜 두면 검색 1번이 약 1.4초)
+```powershell
+cd "$env:HK_ROOT\ws_dense\.autorag\minsync"; ..\bin\minsync.exe serve --idle-timeout 0
+cd "$env:HK_ROOT\ws_dense\.autorag\minsync"; ..\bin\minsync.exe serve --sparse --idle-timeout 0
+```
+
+**6. 앱 실행**: `.venv\Scripts\python.exe -m streamlit run app.py` → http://localhost:8501
+- 처음 열면 사진 서류를 Qwen으로 읽고 가족 카드를 만듭니다(약 20초).
+- 어머니 서류함의 메일은 사이드바 **새 메일 반영하기**를 한 번 누르면 AutoRAG에 색인됩니다.
+
+**터미널에서 엔진만 시험**
+```powershell
+.venv\Scripts\python.exe try_question.py persona_c_gangbuk "할머니가 올해 100세가 되셨는데 강북구에서 받을 수 있는 지원이 뭐예요?"
+```
+**평가**: `.venv\Scripts\python.exe scripts\eval_run.py --split all --workers 3 --agent report` (평가셋 `prep/eval/eval_v2.jsonl`, 결과는 `runs/eval_*/summary.md`)
+
+당일 확인한 범위: 새로 clone한 저장소 + 새 가상환경에서 `pip install`과 `try_question.py`(이 PC의 색인 사용) 실행. 4단계 색인을 빈 폴더에서 처음부터 다시 만드는 과정은 당일 다시 해 보지 못했습니다(사전 준비 때 같은 설정으로 색인).
 
 ## 9. 사전 준비와 당일 작업
 대회 규정(서비스 코드 외 사전 준비 허용)에 따라 나눴습니다.
