@@ -3,7 +3,7 @@
 부모님 앞으로 온 서류를 먼저 읽고, **공식 문서 원문을 근거로** 부모님이 받을 수 있는 복지를 찾아 주는 RAG 서비스입니다.
 자녀가 부모님 서류를 서류함에 넣고 물으면, **빠르게 1차 답**을 보여 준 뒤 **AutoRAG Agent가 근거를 더 찾아 답을 확인·수정**합니다.
 
-- 데모 영상(3분): 【당일 YouTube 링크】
+- 데모 영상(2분 47초): [Google Drive](https://drive.google.com/file/d/1g3eoQ7vHStR9_DJAJ4wWck50rgG5039a/view?usp=sharing)
 - 트랙: 자유 아이디어 · 개인 참가
 - 심사용 바로가기: [Qwen API·AutoRAG Agent 호출 위치](#3-qwen-api와-autorag-agent-호출-위치)
 
@@ -73,7 +73,7 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 메일·RSS는 복지 문서 검색과 섞이지 않도록 별도 AutoRAG 작업 공간(`ws_mail`)과 MCP 프로세스로 돌립니다.
 모든 Qwen 호출은 대회 제공 API 키(`.env`의 `QWEN_EVENT_API_KEY`)와 주소로 나가며, 429·5xx에는 다시 시도합니다(`core/qwen.py`).
 
-영상 【당일 mm:ss】 구간에서 Agent가 1차 답을 수정하는 장면을 볼 수 있습니다.
+영상 **1:24**부터 AutoRAG Agent 호출 장면(실행 명령, AutoRAG 버전, Agent 두뇌 모델, Agent 빠른 1차 확인)을 볼 수 있습니다. 질문 정리·검색·재정렬·답변의 Qwen API 호출은 0:20~1:04의 단계 표시에 나옵니다.
 
 ## 4. 사용 모델과 용도
 | 모델 | 용도 | 호출 방식 |
