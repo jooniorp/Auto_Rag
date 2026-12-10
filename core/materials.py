@@ -94,8 +94,8 @@ def build(results: list[dict], manifest: dict[str, dict]) -> list[Material]:
                 parts.append(f"문서 유형: {info['doc_role']}")
             if info.get("institution"):
                 parts.append(f"기관: {info['institution']}")
-            if info.get("kogl_type"):
-                parts.append(f"공공누리 제{info['kogl_type']}유형")
+            kogl = (info.get("kogl_type") or "").strip()
+            parts.append(f"공공누리 제{kogl}유형" if kogl.isdigit() else "이용 조건 확인 중")
             mats[key] = Material(
                 key, fname, "official", NATIONWIDE, title, " · ".join(parts), content,
                 [page] if page else [], rank, url=info.get("source_url", ""),
