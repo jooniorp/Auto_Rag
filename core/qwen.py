@@ -12,6 +12,13 @@ from .settings import Settings
 _TIMEOUT = httpx.Timeout(120.0, connect=20.0)
 
 
+def as_object(data) -> dict:
+    """JSON 모드인데도 가끔 [ {...} ] 목록으로 올 때가 있어 객체로 맞춘다."""
+    if isinstance(data, list):
+        data = next((x for x in data if isinstance(x, dict)), {})
+    return data if isinstance(data, dict) else {}
+
+
 class QwenClient:
     def __init__(self, s: Settings):
         self.s = s
@@ -35,7 +42,7 @@ class QwenClient:
         r.raise_for_status()
         j = r.json()
         self._log(step, model, time.time() - t, j.get("usage"))
-        return json.loads(j["choices"][0]["message"]["content"])
+        return as_object(json.loads(j["choices"][0]["message"]["content"]))
 
     def chat_json_stream(self, messages: list[dict], model: str, step: str, max_tokens: int = 3000) -> Iterator[str]:
         """조각 문자열을 차례로 돌려준다. 끝나면 usage를 기록한다."""

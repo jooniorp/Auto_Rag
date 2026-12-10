@@ -14,7 +14,7 @@ from typing import Iterator
 
 from . import family, materials, prompts, validate
 from .mcp_client import MCPClient
-from .qwen import QwenClient
+from .qwen import QwenClient, as_object
 from .settings import Settings
 
 _GREETING = re.compile(r"^(안녕|ㅎㅇ|고마워|고맙|감사|땡큐|thanks|hi|hello)", re.I)
@@ -132,7 +132,7 @@ class Pipeline:
         if not mat_block:
             mat_block = "[자료 없음] 이 지역·주제에 맞는 자료를 찾지 못했습니다."
         user = prompts.ANSWER_USER.format(
-            materials=mat_block, personal=personal, today=today, question=q,
+            materials=mat_block, personal=personal, today=today, question=q, who=persona_info.get("who", "부모님"),
             extract=json.dumps({k: v for k, v in ext.items() if k != "region_used"}, ensure_ascii=False),
         )
         t = time.time()
@@ -145,7 +145,7 @@ class Pipeline:
             yield Event("answer_delta", "답변 작성", {"text": buf})
         timings["answer"] = time.time() - t
         try:
-            ans = json.loads(buf)
+            ans = as_object(json.loads(buf))
         except json.JSONDecodeError:
             ans = self.qwen.chat_json(
                 [{"role": "system", "content": prompts.ANSWER_SYSTEM}, {"role": "user", "content": user}],
