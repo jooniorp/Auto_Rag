@@ -165,6 +165,7 @@ with st.sidebar:
             seen[persona] = family.snapshot(docs)
             st.session_state["pending_q"] = "새로 온 서류와 관련해 챙길 것이 있나요?"
             st.rerun()
+    st.caption("서류함 폴더에 새 서류·사진을 넣으면 몇 초 안에 알아서 읽어요.")
     st.button("🔄 서류함 다시 읽기")
 
     st.markdown("### 📧 메일함")
@@ -211,8 +212,10 @@ def family_counts(pid: str) -> dict:
     names = [p.name for p in folder.glob("*") if p.is_file() and p.suffix.lower() in family.TEXT_EXT | family.IMAGE_EXT]
     photos = len(family.image_files(s.family_docs, pid))
     mails = mailbox.list_mails(s, pid)
-    seen_f = st.session_state.get("seen_files", {}).get(pid)
-    seen_m = st.session_state.get("seen_mail", {}).get(pid)
+    # 처음 본 순간의 서류·메일을 기억해 두어야, 보고 있지 않은 가족 카드에도 🆕가 뜬다
+    seen_f = st.session_state.setdefault("seen_files", {}).setdefault(
+        pid, {n: (folder / n).stat().st_mtime for n in names})
+    seen_m = st.session_state.setdefault("seen_mail", {}).setdefault(pid, {m.name: m.mtime for m in mails})
     new = (sum(n not in seen_f for n in names) if seen_f is not None else 0) +           (sum(seen_m.get(m.name) != m.mtime for m in mails) if seen_m is not None else 0)
     return {"docs": len(names) - photos, "photos": photos, "mails": len(mails), "new": new}
 
@@ -424,6 +427,36 @@ if res and res.get("persona") == persona:
         st.markdown(res["question"])
     with st.chat_message("assistant"):
         render_answer(res)
+
+
+def docs_signature() -> str:
+    """가족 서류함 폴더의 파일 목록(이름·크기·수정 시각). 바뀌면 새 서류가 들어온 것."""
+    parts = []
+    for pid in family.PERSONAS:
+        for f in sorted((s.family_docs / pid).glob("*")):
+            if f.is_file() and f.suffix.lower() in family.TEXT_EXT | family.IMAGE_EXT:
+                stt = f.stat()
+                parts.append(f"{pid}/{f.name}|{stt.st_size}|{stt.st_mtime_ns}")
+    return "\n".join(parts)
+
+
+@st.fragment(run_every=3)
+def watch_docs() -> None:
+    """3초마다 서류함 폴더를 보고, 새 서류·사진이 들어오면 화면 전체를 다시 그려 알아서 읽게 한다.
+    파일 복사가 끝나기 전에 읽지 않도록, 같은 변화가 두 번 연속 보일 때만 반영한다."""
+    sig = docs_signature()
+    if sig == st.session_state.get("docs_sig"):
+        st.session_state.pop("docs_sig_pending", None)
+        return
+    if st.session_state.get("docs_sig_pending") != sig:
+        st.session_state["docs_sig_pending"] = sig
+        return
+    st.session_state.pop("docs_sig_pending", None)
+    st.rerun(scope="app")
+
+
+st.session_state["docs_sig"] = docs_signature()
+watch_docs()
 
 
 @st.fragment(run_every=2)
