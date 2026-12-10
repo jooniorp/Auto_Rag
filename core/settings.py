@@ -91,7 +91,8 @@ class Settings:
 
     @property
     def mailcrawl_bin(self) -> Path:
-        return self.npm_global / "mailcrawl.cmd"
+        # .cmd는 Windows Node에서 바로 실행되지 않아(spawn EINVAL) .js 진입점을 준다 → AutoRAG가 node로 실행
+        return self.npm_global / "node_modules" / "@nomadamas" / "mailcrawl" / "dist" / "cli" / "index.js"
 
     @property
     def runs_dir(self) -> Path:
@@ -155,6 +156,28 @@ def mail_source_id(persona: str) -> str:
     return f"mail_{persona}"
 
 
+# 홈페이지에서 RSS 링크를 찾은 기관만(2026-12-10). 중구·강북구·국민연금·건보·복지로는 홈페이지에 RSS 링크 없음.
+NEWS_FEEDS = {
+    "news_national": [
+        ("보건복지부 보도자료", "https://www.mohw.go.kr/rss/board.es?mid=a10503000000&bid=0027"),
+        ("보건복지부 공지·공고", "https://www.mohw.go.kr/rss/board.es?mid=a10501010000&bid=0003&cg_code=C01"),
+        ("보건복지부 훈령·고시", "https://www.mohw.go.kr/rss/board.es?mid=a10409020000&bid=0026"),
+    ],
+    "news_dobong": [
+        ("도봉구 공지사항", "http://www.dobong.go.kr/WDB_common/rss/bbs.asp?code=10008769"),
+        ("도봉구 보도자료", "http://www.dobong.go.kr/WDB_common/rss/bbs.asp?code=10008782"),
+    ],
+}
+NEWS_BY_REGION = {"서울특별시 도봉구": "news_dobong"}
+
+
+def news_source_ids(region: str | None) -> list[str]:
+    ids = ["news_national"]
+    if region in NEWS_BY_REGION:
+        ids.append(NEWS_BY_REGION[region])
+    return ids
+
+
 def write_mail_config(s: Settings, personas: list[str]) -> Path:
     """메일 연결용 AutoRAG 설정: 가족별 메일 폴더(.eml)를 mailcrawl 데이터 출처로 붙인다.
 
@@ -183,6 +206,12 @@ def write_mail_config(s: Settings, personas: list[str]) -> Path:
                 "dataDir": (s.ws_mail / "mailcrawl" / p).as_posix(),
                 "binaryPath": s.mailcrawl_bin.as_posix(),
             },
+        }
+    # 기관 공지 RSS(2026-12-10 확인): 판정 근거가 아니라 "최근 소식"으로만 보여 준다
+    for sid, feeds in NEWS_FEEDS.items():
+        cfg["datasources"][sid] = {
+            "type": "rss",
+            "connector": {"feeds": [{"url": u, "category": c} for c, u in feeds], "maxItemsPerFeed": 30},
         }
     path = s.autorag_home / "config_mail.json"
     path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")

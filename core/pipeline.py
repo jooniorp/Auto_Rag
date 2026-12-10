@@ -15,7 +15,7 @@ from typing import Iterator
 from . import family, langfix, materials, prompts, validate, vision
 from .mcp_client import MCPClient
 from .qwen import QwenClient, as_object
-from .settings import Settings
+from .settings import Settings, mail_source_id, news_source_ids
 
 _GREETING = re.compile(r"^(안녕|ㅎㅇ|고마워|고맙|감사|땡큐|thanks|hi|hello)", re.I)
 TOP_AFTER_RERANK = 7
@@ -29,10 +29,61 @@ class Event:
     data: dict = field(default_factory=dict)
 
 
+NL = "\n"
+
+
 class Pipeline:
-    def __init__(self, s: Settings, mcp: MCPClient, qwen: QwenClient):
-        self.s, self.mcp, self.qwen = s, mcp, qwen
+    def __init__(self, s: Settings, mcp: MCPClient, qwen: QwenClient, mail: MCPClient | None = None):
+        self.s, self.mcp, self.qwen, self.mail = s, mcp, qwen, mail
         self.manifest = materials.load_manifest(s.manifest)
+        self._bg = ThreadPoolExecutor(2)
+
+    def mail_search(self, persona: str, query: str) -> dict:
+        """AutoRAG 메일 연결(mailcrawl)에서 이 가족의 메일만 찾는다. 메일 1통 = 항목 1개."""
+        if self.mail is None:
+            return {"items": [], "sec": 0.0}
+        t = time.time()
+        try:
+            hits = self.mail.search(query, top_k=8, datasource_ids=[mail_source_id(persona)])
+        except Exception as e:  # 메일이 안 돼도 답은 계속
+            return {"items": [], "sec": time.time() - t, "error": str(e)[:200]}
+        mails: dict[str, dict] = {}
+        for h in hits:
+            md = h.get("metadata") or {}
+            key = md.get("messageId") or h.get("source")
+            m = mails.setdefault(key, {"subject": md.get("subject", ""), "from": md.get("from", ""),
+                                       "date": (md.get("date") or "")[:10], "parts": [], "score": h.get("score")})
+            text = (h.get("content") or "").strip()
+            if text and text not in m["parts"]:
+                m["parts"].append(text)
+        items = [{"subject": m["subject"], "from": m["from"], "date": m["date"], "score": m["score"],
+                  "text": "\n".join(m["parts"])} for m in mails.values()]
+        return {"items": items[:3], "sec": time.time() - t}
+
+    def news_search(self, region: str | None, query: str) -> dict:
+        """기관 공지 RSS(AutoRAG rss 연결)에서 관련 최근 소식. 판정 근거로 쓰지 않고 화면에만 보여 준다."""
+        if self.mail is None:
+            return {"items": [], "sec": 0.0}
+        t = time.time()
+        try:
+            hits = self.mail.search(query, top_k=6, datasource_ids=news_source_ids(region))
+        except Exception as e:
+            return {"items": [], "sec": time.time() - t, "error": str(e)[:200]}
+        items, seen = [], set()
+        for h in hits:
+            if (h.get("score") or 0) < 0.3:
+                continue
+            body = (h.get("content") or "").strip()
+            title = body.split(NL)[0].strip()
+            if not title or title in seen:
+                continue
+            seen.add(title)
+            md = h.get("metadata") or {}
+            ts = md.get("publishedAt")
+            date = dt.datetime.fromtimestamp(ts / 1000).strftime("%Y-%m-%d") if ts else ""
+            agency = "도봉구청" if "news_dobong" in (h.get("source") or "") else "보건복지부"
+            items.append({"title": title, "date": date, "agency": agency, "score": h.get("score")})
+        return {"items": items[:3], "sec": time.time() - t}
 
     def run(self, question: str, persona: str, today: str | None = None) -> Iterator[Event]:
         today = today or dt.date.today().isoformat()
@@ -41,6 +92,8 @@ class Pipeline:
         persona_info = family.PERSONAS.get(persona, {})
         docs = family.list_docs(self.s.family_docs, persona, ocr=lambda p: vision.ocr_image(self.s, p))
         personal = family.docs_block(docs)
+        mail_job = self._bg.submit(self.mail_search, persona, question) if self.mail else None
+        news_job = self._bg.submit(self.news_search, persona_info.get("region"), question) if self.mail else None
         photos = [{"name": d.name, "sec": d.ocr_sec} for d in docs if d.kind == "photo"]
         yield Event("step", "서류 확인", {"files": [d.name for d in docs], "photos": photos, "ocr_model": self.s.model_ocr})
 
@@ -63,6 +116,19 @@ class Pipeline:
         if intent != "welfare":
             yield Event("done", "fixed", {"reply": prompts.FIXED_REPLIES.get(intent, prompts.FIXED_REPLIES["out_of_scope"]), "intent": intent})
             return
+
+        if mail_job is not None:
+            mail = mail_job.result()
+            timings["mail"] = mail["sec"]
+            if mail["items"]:
+                personal += "\n\n" + "\n\n".join(
+                    f"<메일: {m['subject']} (보낸 곳 {m['from']}, {m['date']})>\n{m['text']}" for m in mail["items"])
+            yield Event("step", "메일 검색", mail)
+
+        if news_job is not None:
+            news = news_job.result()
+            timings["news"] = news["sec"]
+            yield Event("step", "최근 공지", news)
 
         # ② 검색: 원래 질문 + 보강 검색어를 동시에
         t = time.time()
@@ -148,6 +214,9 @@ class Pipeline:
         try:
             ans = as_object(json.loads(buf))
         except json.JSONDecodeError:
+            ans = {}
+        if not (ans.get("summary") or ans.get("programs")):
+            # 스트림이 비거나 깨져 돌아온 경우(12-10 현장에서 1번 확인) 한 번 더 받는다
             ans = self.qwen.chat_json(
                 [{"role": "system", "content": prompts.ANSWER_SYSTEM}, {"role": "user", "content": user}],
                 self.s.model_answer, "answer_retry",

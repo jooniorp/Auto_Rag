@@ -42,6 +42,10 @@ def list_docs(root: Path, persona: str, ocr: Callable[[Path], tuple[str, float]]
     return docs
 
 
+def image_files(root: Path, persona: str) -> list[Path]:
+    return [p for p in sorted((root / persona).glob("*")) if p.is_file() and p.suffix.lower() in IMAGE_EXT]
+
+
 def docs_block(docs: list[FamilyDoc]) -> str:
     def head(d: FamilyDoc) -> str:
         return f"<서류 파일: {d.name}" + (" (사진을 글자로 읽은 것)" if d.kind == "photo" else "") + ">"

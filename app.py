@@ -12,12 +12,12 @@ import time
 
 import streamlit as st
 
-from core import family, vision
+from core import family, mailbox, vision
 from core.agent import AgentRun, build_query
 from core.mcp_client import MCPClient
 from core.pipeline import Pipeline
 from core.qwen import QwenClient
-from core.settings import get_settings, write_autorag_config
+from core.settings import get_settings, write_autorag_config, write_mail_config
 
 st.set_page_config(page_title="부모님 서류함 복지 사서", page_icon="📂", layout="wide")
 
@@ -67,7 +67,14 @@ def engine():
     s = get_settings()
     cfg = write_autorag_config(s)
     mcp = MCPClient(s, cfg)
-    return s, cfg, Pipeline(s, mcp, QwenClient(s))
+    mail_cfg = write_mail_config(s, list(family.PERSONAS))
+    try:  # 메일 연결은 별도 AutoRAG 프로세스(복지 문서 검색과 섞이지 않게)
+        mail = MCPClient(s, mail_cfg, agent=False, cwd=s.ws_mail)
+    except Exception:
+        mail = None
+    pipe = Pipeline(s, mcp, QwenClient(s), mail=mail)
+    pipe.mail_cfg = mail_cfg
+    return s, cfg, pipe
 
 
 def esc(text) -> str:
@@ -113,6 +120,32 @@ with st.sidebar:
             st.session_state["pending_q"] = "새로 온 서류와 관련해 챙길 것이 있나요?"
             st.rerun()
     st.button("🔄 서류함 다시 읽기")
+
+    st.markdown("### 📧 메일함")
+    st.caption("AutoRAG 메일 연결(mailcrawl)로 검색" + ("" if pipe.mail else " · 연결 안 됨"))
+    mails = mailbox.list_mails(s, persona)
+    seen_mail = st.session_state.setdefault("seen_mail", {})
+    if persona not in seen_mail:
+        seen_mail[persona] = {m.name: m.mtime for m in mails}
+    new_mails = [m for m in mails if seen_mail[persona].get(m.name) != m.mtime]
+    for m in mails:
+        with st.expander(("🆕 " if m in new_mails else "✉️ ") + m.subject):
+            st.caption(f"{m.sender} · {m.date} · 가상 메일")
+            st.text(m.body)
+    if not mails:
+        st.caption("받은 메일 없음")
+    if new_mails:
+        st.success(f"새 메일 {len(new_mails)}통 도착")
+        if st.button("새 메일 반영하기"):
+            with st.spinner("AutoRAG가 메일함을 다시 색인하는 중…"):
+                ok, sec = mailbox.refresh(s, pipe.mail_cfg)
+            seen_mail[persona] = {m.name: m.mtime for m in mails}
+            st.session_state["mail_refresh"] = (ok, sec)
+            st.session_state["pending_q"] = "새로 온 메일과 관련해 챙길 것이 있나요?"
+            st.rerun()
+    if "mail_refresh" in st.session_state:
+        ok, sec = st.session_state["mail_refresh"]
+        st.caption(f"메일 색인 {'완료' if ok else '실패'} ({sec:.0f}초)")
     st.divider()
     st.caption(f"모델 · 질문 정리 `{s.model_extract}` · 답변 `{s.model_answer}` · 재정렬 `{s.model_rerank}` · Agent `{s.model_agent}`")
     st.caption("검색 · AutoRAG (MCP, dense+sparse+BM25)")
@@ -188,6 +221,16 @@ def render_answer(res: dict) -> None:
         for m in res.get("materials", []):
             extra = [x for x in (m.get("license"), f"재정렬 점수 {m['score']:.2f}" if m.get("score") else "") if x]
             st.markdown(f"**[자료 {m['no']}]** {m['source']}" + (f" ({', '.join(extra)})" if extra else ""))
+    if res.get("mails"):
+        with st.expander(f"📧 답에 함께 쓴 메일 {len(res['mails'])}통 (AutoRAG 메일 연결)"):
+            for m in res["mails"]:
+                st.markdown(f"**{m['subject']}**")
+                st.caption(f"{m['from']} · {m['date']}")
+    if res.get("news"):
+        with st.expander(f"📰 최근 기관 공지 {len(res['news'])}건 (RSS · 판정 근거 아님)", expanded=True):
+            for n in res["news"]:
+                st.markdown(f"**{n['title']}**")
+                st.caption(f"{n['agency']} · {n['date']}")
     comm = res.get("community") or {}
     if comm.get("items") or comm.get("institutions"):
         with st.expander("🏠 추가로 도움받을 곳 (지역 기관 · 판정 근거 아님)"):
@@ -214,6 +257,13 @@ def run_pipeline(q: str) -> dict:
                 for ph in ev.data.get("photos", []):
                     how = f"{ph['sec']:.1f}초" if ph["sec"] else "이미 읽음"
                     st.write(f"✅ Qwen API 호출 `{ev.data['ocr_model']}` — 사진 서류 {ph['name']} 글자 읽기 ({how})")
+            elif ev.kind == "step" and ev.name == "메일 검색":
+                found = ", ".join(m["subject"] for m in ev.data["items"]) or "관련 메일 없음"
+                st.write(f"✅ AutoRAG 메일 연결 검색(mailcrawl) — {found} ({ev.data['sec']:.1f}초)")
+                res["mails"] = ev.data["items"]
+            elif ev.kind == "step" and ev.name == "최근 공지":
+                st.write(f"✅ AutoRAG 기관 공지 RSS 검색 — 관련 소식 {len(ev.data['items'])}건 ({ev.data['sec']:.1f}초)")
+                res["news"] = ev.data["items"]
             elif ev.kind == "extract":
                 st.write(f"✅ Qwen API 호출 `{ev.data['model']}` — 질문 정리 ({ev.data['sec']:.1f}초)")
                 res["extract"] = ev.data["extract"]
