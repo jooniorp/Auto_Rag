@@ -118,6 +118,10 @@ def today() -> str:
 
 # ---------------- 사이드바: 가족 서류함 ----------------
 s, cfg, pipe = engine()
+try:  # 화면에 AutoRAG 버전을 보여 주기 위해(2.x Agent 사용 확인)
+    AUTORAG_VERSION = json.loads((s.autorag_pkg.parent / "package.json").read_text(encoding="utf-8"))["version"]
+except Exception:
+    AUTORAG_VERSION = "미확인"
 with st.sidebar:
     persona = st.session_state.setdefault("persona", next(iter(family.PERSONAS)))
     ocr = lambda p: vision.ocr_image(s, p)  # noqa: E731
@@ -363,7 +367,7 @@ def run_pipeline(q: str) -> dict:
                 if ev.data["removed_region"]:
                     st.write(f"🧭 다른 지역 자료 {len(ev.data['removed_region'])}건 제외 (시·도+구 비교)")
             elif ev.kind == "materials":
-                st.write(f"✅ Qwen `qwen3-rerank` 재정렬 — 근거 {len(ev.data['items'])}개 ({ev.data['sec']:.1f}초)")
+                st.write(f"✅ Qwen API 호출 `qwen3-rerank` — 재정렬, 근거 {len(ev.data['items'])}개 ({ev.data['sec']:.1f}초)")
                 res["materials"] = ev.data["items"]
                 res["top_low"] = ev.data["low"]
             elif ev.kind == "community":
@@ -449,6 +453,8 @@ def agent_panel() -> None:
     errs = [e for e in evs if e.kind == "error"]
     progress = [e.data.get("text") for e in evs if e.kind == "progress" and e.data.get("text")]
     st.markdown("### 🔎 AutoRAG Agent 검증")
+    st.caption(f"AutoRAG Agent 호출 · `autorag search \"<질문 + 서류 사실>\" --mode local --json` · "
+               f"@autorag/librarian {AUTORAG_VERSION} · Agent 두뇌 모델 `{s.model_agent}` (제공 Qwen API)")
     if not ag["done"] and not final:
         st.caption(f"AutoRAG Agent(`{s.model_agent}`)가 근거를 더 찾아 1차 답을 확인하는 중… {time.time() - ag['started']:.0f}초"
                    + (f" · {progress[-1][:60]}" if progress else ""))
