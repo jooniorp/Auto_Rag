@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
 import json
 import time
 
@@ -20,6 +21,35 @@ from core.settings import get_settings, write_autorag_config
 
 st.set_page_config(page_title="부모님 서류함 복지 사서", page_icon="📂", layout="wide")
 
+st.markdown(
+    """
+<style>
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css');
+@import url('https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap');
+html, body, .stApp, .stMarkdown, p, li, label, input, textarea { font-family: "Pretendard Variable", Pretendard, "Malgun Gothic", sans-serif; }
+[data-testid="stIconMaterial"], .material-symbols-rounded { font-family: "Material Symbols Rounded" !important; }
+.stMarkdown p, .stMarkdown li { font-size: 1.08rem; line-height: 1.7; }
+h1, h2, h3, h4 { font-family: "Gowun Batang", "Batang", serif !important; color: #1F2A33; letter-spacing: -0.01em; }
+.app-title { font-family: "Gowun Batang", serif; font-size: 2.3rem; font-weight: 700; color: #1F2A33; margin: 0 0 .25rem 0; }
+.app-lede { font-size: 1.1rem; color: #4A5763; max-width: 46rem; margin-bottom: 1.2rem; }
+[data-testid="stSidebar"] { background: #E7ECE6; border-right: 1px solid #CBD4CC; }
+[data-testid="stSidebar"] [data-testid="stExpander"] details { background: #FFFFFF; border-left: 5px solid #D9C78F; border-radius: 2px 8px 8px 2px; }
+.summary { font-family: "Gowun Batang", serif; font-size: 1.35rem; line-height: 1.65; color: #1F2A33; border-left: 4px solid #2D5D7B; padding: .2rem 0 .2rem 1rem; margin: .4rem 0 1rem 0; }
+.prog-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.prog-name { font-family: "Gowun Batang", serif; font-size: 1.3rem; font-weight: 700; color: #1F2A33; }
+.prog-region { font-size: .92rem; color: #5B6873; margin-top: .15rem; }
+.stamp { flex: none; font-family: "Gowun Batang", serif; font-weight: 700; font-size: 1.05rem; padding: .35rem .8rem; border: 3px double currentColor; border-radius: 10px; transform: rotate(-6deg); opacity: .9; white-space: nowrap; }
+.stamp-ok { color: #2E7D4F; } .stamp-no { color: #B3261E; } .stamp-need { color: #A3670A; }
+.why { background: #FFFFFF; border: 1px solid #D5DDD6; border-radius: 6px; padding: .6rem .9rem; margin: .5rem 0; }
+.rev-before { color: #7A848C; text-decoration: line-through; font-size: .98rem; }
+.rev-after { background: #FFF3C4; padding: .1rem .3rem; border-radius: 3px; }
+.foot { font-size: .9rem; color: #5B6873; }
+@media (prefers-reduced-motion: reduce) { .stamp { transform: none; } }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
 EXAMPLES = {
     "persona_c_gangbuk": ["할머니가 올해 100세가 되셨는데 강북구에서 받을 수 있는 지원이 뭐예요?"],
     "persona_a_junggu": [
@@ -28,7 +58,7 @@ EXAMPLES = {
     ],
     "persona_b_dobong": ["아버지도 노인맞춤돌봄서비스를 받을 수 있나요?"],
 }
-BADGE = {"조건 충족 시 가능": ("🟢", "green"), "불가": ("🔴", "red"), "추가 정보 필요": ("🟡", "orange")}
+STAMP = {"조건 충족 시 가능": ("받을 수 있어요", "stamp-ok"), "불가": ("어려워요", "stamp-no"), "추가 정보 필요": ("확인이 필요해요", "stamp-need")}
 REV_LABEL = {"confirm": ("✓ 확인됨", "green"), "replace": ("✎ 수정됨", "orange"), "add": ("＋ 보강됨", "blue"), "retract": ("✕ 철회", "red")}
 
 
@@ -38,6 +68,10 @@ def engine():
     cfg = write_autorag_config(s)
     mcp = MCPClient(s, cfg)
     return s, cfg, Pipeline(s, mcp, QwenClient(s))
+
+
+def esc(text) -> str:
+    return html.escape(str(text or "")).replace("**", "")
 
 
 def today() -> str:
@@ -72,8 +106,8 @@ with st.sidebar:
     st.caption("검색 · AutoRAG (MCP, dense+sparse+BM25)")
 
 # ---------------- 본문 ----------------
-st.markdown("## 부모님 서류함 복지 사서")
-st.caption("부모님 서류를 먼저 읽고, 공식 문서 원문을 근거로 받을 수 있는 복지를 찾아 드려요. 빠르게 1차 답을 드린 뒤 AutoRAG Agent가 근거를 더 찾아 확인·수정해요.")
+st.markdown('<div class="app-title">부모님 서류함 복지 사서</div>', unsafe_allow_html=True)
+st.markdown('<div class="app-lede">부모님 서류를 먼저 읽고, 공식 문서 원문을 근거로 받을 수 있는 복지를 찾아 드려요. 먼저 빠르게 답하고, AutoRAG Agent가 근거를 더 찾아 답을 확인하고 고쳐요.</div>', unsafe_allow_html=True)
 
 cols = st.columns(len(EXAMPLES[persona]) + 1)
 clicked = None
@@ -91,7 +125,7 @@ def render_answer(res: dict) -> None:
         return
     if not ans:
         return
-    st.markdown(f"#### 💬 {ans.get('summary', '')}")
+    st.markdown(f'<div class="summary">{esc(ans.get("summary", ""))}</div>', unsafe_allow_html=True)
     meta = []
     if ans.get("as_of"):
         meta.append(f"기준: {ans['as_of']}")
@@ -101,13 +135,16 @@ def render_answer(res: dict) -> None:
         st.caption(" · ".join(meta))
     mats = {m["no"]: m for m in res.get("materials", [])}
     for p in ans.get("programs", []):
-        icon, color = BADGE.get(p.get("eligibility"), ("⚪", "gray"))
+        word, cls = STAMP.get(p.get("eligibility"), (p.get("eligibility", ""), "stamp-need"))
         with st.container(border=True):
-            c1, c2 = st.columns([3, 2])
-            c1.markdown(f"**{icon} {p.get('name', '')}**")
-            c2.markdown(f":{color}-badge[{p.get('eligibility', '')}] :gray-badge[{p.get('region', '')}]")
+            st.markdown(
+                f'<div class="prog-head"><div><div class="prog-name">{esc(p.get("name", ""))}</div>'
+                f'<div class="prog-region">{esc(p.get("region", ""))}</div></div>'
+                f'<div class="stamp {cls}">{word}</div></div>',
+                unsafe_allow_html=True,
+            )
             if p.get("reason"):
-                st.markdown(f"**왜?** {p['reason']}")
+                st.markdown(f'<div class="why"><b>왜 그런가요?</b> {esc(p["reason"])}</div>', unsafe_allow_html=True)
             if p.get("benefit"):
                 st.markdown(f"**지원 내용** {p['benefit']}")
             if p.get("conditions"):
@@ -123,7 +160,6 @@ def render_answer(res: dict) -> None:
                         st.markdown("- **가져갈 서류** " + ", ".join(card["documents"]))
                     if card.get("deadline"):
                         st.markdown(f"- **기한** {card['deadline']}")
-            srcs = [mats[c]["source"] for c in p.get("citations", []) if c in mats]
             st.caption("근거: " + " | ".join(f"[{c}] {mats[c]['source'][:70]}" for c in p.get("citations", []) if c in mats))
     for c in ans.get("caution", []):
         st.warning(c)
@@ -158,7 +194,7 @@ def render_answer(res: dict) -> None:
 def run_pipeline(q: str) -> dict:
     res = {"question": q, "persona": persona, "materials": []}
     with st.status("빠른 1차 답을 만드는 중…", expanded=True) as status:
-        live = st.empty()
+        live = None
         for ev in pipe.run(q, persona, today()):
             if ev.kind == "step" and ev.name == "서류 확인":
                 st.write(f"✅ 부모님 서류 확인 — {', '.join(ev.data['files'])}")
@@ -176,9 +212,12 @@ def run_pipeline(q: str) -> dict:
             elif ev.kind == "community":
                 res["community"] = ev.data
             elif ev.kind == "answer_delta":
+                if live is None:
+                    live = st.empty()
                 live.caption("✍️ 답변 작성 중… " + ev.data["text"][-120:].replace("\n", " "))
             elif ev.kind == "answer":
-                live.empty()
+                if live is not None:
+                    live.empty()
                 st.write(f"✅ Qwen API 호출 `{ev.data['model']}` — 답변 작성 ({ev.data['sec']:.1f}초)")
                 res["answer"] = ev.data["answer"]
             elif ev.kind == "done":
@@ -254,9 +293,9 @@ def agent_panel() -> None:
         with st.container(border=True):
             st.markdown(f":{color}-badge[{label}] ({r.sec:.0f}초) {r.data.get('reason', '')}")
             if r.data.get("original"):
-                st.caption(f"전: {r.data['original']}")
+                st.markdown(f'<div class="rev-before">{esc(r.data["original"])}</div>', unsafe_allow_html=True)
             if r.data.get("text") or r.data.get("replacement"):
-                st.markdown(f"후: {r.data.get('text') or r.data.get('replacement')}")
+                st.markdown(f'<span class="rev-after">{esc(r.data.get("text") or r.data.get("replacement"))}</span>', unsafe_allow_html=True)
     if final:
         st.success(f"Agent 검증 완료 ({final.sec:.0f}초) — 수정 {len([r for r in revs if r.data.get('op') != 'confirm'])}건")
         with st.expander("Agent 최종 답 보기"):
@@ -270,4 +309,4 @@ def agent_panel() -> None:
 agent_panel()
 
 st.divider()
-st.caption("공식 문서를 바탕으로 한 안내예요. 최종 지원 여부는 주민센터 등 담당 기관에서 결정해요. · 보건복지부 자료는 공공누리 조건에 따라 출처를 표시해요. · 서류함의 인물과 서류는 모두 가상이에요.")
+st.markdown('<p class="foot">공식 문서를 바탕으로 한 안내예요. 최종 지원 여부는 주민센터 등 담당 기관에서 결정해요.<br>보건복지부 자료는 공공누리 조건에 따라 출처를 표시해요. 서류함의 인물과 서류는 모두 가상이에요.</p>', unsafe_allow_html=True)

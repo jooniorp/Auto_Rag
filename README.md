@@ -1,8 +1,5 @@
 # 부모님 서류함 복지 사서
 
-> README 초안 (2026-12-10 점심, 사전 준비 문서). `【당일】`은 구현 후 실제 값으로 채우고, 이 안내 줄은 지운다.
-> 제출 규정상 README에 꼭 들어가야 할 것: **해결할 문제 · 사용 모델 · 실행 방법 · AutoRAG Agent 사용 위치**.
-
 부모님 앞으로 온 서류를 먼저 읽고, **공식 문서 원문을 근거로** 부모님이 받을 수 있는 복지를 찾아 주는 RAG 서비스입니다.
 자녀가 부모님 서류를 서류함에 넣고 물으면, **빠르게 1차 답**을 보여 준 뒤 **AutoRAG Agent가 근거를 더 찾아 답을 확인·수정**합니다.
 
@@ -30,13 +27,13 @@ Qwen ① 질문 정리 (사실·지역·시점 추출, JSON)
 AutoRAG 검색 (MCP, 하이브리드: dense + sparse + BM25) ──► 지역 필터(시·도+구) ──► qwen3-rerank
       │
       ▼
-Qwen ④ 1차 답 (가능/불가/확인 필요 카드 + 원문 인용)   ← 약 【당일】초
+Qwen ④ 1차 답 (가능/불가/확인 필요 카드 + 원문 인용)   ← 약 20~25초
       │
       ▼ (자동으로 이어서)
 AutoRAG Agent 검증 (autorag search --mode local, 스트림)
       ├─ preliminary: Agent의 빠른 1차 확인
       ├─ revision: ✓ 확인 / ✎ 수정(이유+출처) / ✕ 철회
-      └─ final: 검증 완료                                 ← 약 【당일】초
+      └─ final: 검증 완료                                 ← 약 1~3분
       │
       ▼
 신청 준비 카드 (신청처·도움 기관 표 조회, 기준일 표시)
@@ -45,8 +42,8 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 ## 3. AutoRAG Agent 사용 위치
 | 위치 | 무엇을 | 코드 |
 |---|---|---|
-| 1차 답 이후 자동 검증 | `autorag search "<질문+서류 사실 요약>" --mode local --json` 스트림을 읽어 `preliminary`·`revision`·최종 답을 화면에 반영 | 【당일 파일·함수 이름】 |
-| 문서 검색 | AutoRAG MCP 서버(`autorag-mcp`)의 검색·`autorag.grep`(시행일 등 정확 검색) | 【당일】 |
+| 1차 답 이후 자동 검증 | `autorag search "<질문+서류 사실 요약>" --mode local --json` 스트림을 읽어 `preliminary`·`revision`·최종 답을 화면에 반영 | `core/agent.py` `AgentRun`, 화면 `app.py` `agent_panel()` |
+| 문서 검색 | AutoRAG MCP 서버(`autorag-mcp`)의 `autorag.search`·`autorag.grep`(시행일 등 정확 검색) | `core/mcp_client.py`, `core/pipeline.py` |
 | 색인 | `autorag lite refresh`로 공식 문서·지역 기관 자료를 색인, 새 파일만 증분 갱신 | (사전 준비, 명령만 사용) |
 
 영상 【당일 mm:ss】 구간에서 Agent가 1차 답을 수정하는 장면을 볼 수 있습니다.
@@ -54,10 +51,10 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 ## 4. 사용 모델과 용도
 | 모델 | 용도 | 호출 방식 |
 |---|---|---|
-| 【당일 모델명】 | ① 질문 정리: 서류·질문에서 사실·지역·시점 추출 (JSON, 생각 끔) | 제공 Qwen API |
-| 【당일 모델명】 | ④ 답변: 제도별 판정·이유·인용 (JSON, 생각 끔, 스트리밍) | 제공 Qwen API |
+| qwen4-max | ① 질문 정리: 서류·질문에서 사실·지역·시점 추출 (JSON, 생각 끔) | 제공 Qwen API |
+| qwen4-max | ④ 답변: 제도별 판정·이유·인용 (JSON, 생각 끔, 스트리밍) | 제공 Qwen API |
 | qwen3-rerank | 검색 결과 재정렬 | 제공 Qwen API |
-| 【당일 모델명】 | AutoRAG Agent의 두뇌·질문 분해·판단 모델 | 제공 Qwen API (AutoRAG 설정) |
+| qwen4-max | AutoRAG Agent의 두뇌·질문 분해·판단 모델 | 제공 Qwen API (AutoRAG 설정) |
 | Qwen3-Embedding (로컬) | dense 색인·검색 임베딩 | AutoRAG 로컬 임베딩 서버 |
 | KURE-Sparse (로컬) | sparse 색인·검색 | AutoRAG 로컬 임베딩 서버 |
 
@@ -79,12 +76,12 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 - **연도 구분**: 2026년 값을 2027년 값처럼 말하지 않습니다.
 - **기준일 표시**: 기관 정보는 기준일과 "현재 담당 여부 확인 필요"를 함께 보여 줍니다.
 
-## 7. 결과 (【당일】 채움)
+## 7. 결과
 | 항목 | 값 |
 |---|---|
 | 검색 1번 | 약 1.2초 (임베딩 서버 켠 상태, 사전 측정) |
-| 1차 답까지 | 【당일】초 |
-| Agent 검증 완료까지 | 【당일】초 |
+| 1차 답까지 | 20~25초 (데모 질문 4개, 대회 현장) |
+| Agent 검증 완료까지 | 약 1~3분 (Agent 1차 답 73초, 수정 109~117초, 최종 161초 — 중구 퇴원 질문) |
 | 검색 정확도 (hit@5) | dense 하이브리드 17/23 vs BM25만 9/23 (사전 측정) |
 | 평가 문항 정답률 | 【당일 report 세트 결과】 |
 | Agent 단독 10문항 | 10/10 (사전 측정, 2026-12-08) |
@@ -95,12 +92,17 @@ AutoRAG Agent 검증 (autorag search --mode local, 스트림)
 
 1. `.env`에 키 넣기 (예시는 `.env.example`, 값은 저장소에 넣지 않음)
 2. 공식 문서를 `corpus/`에 받기 (`prep/manifest.csv` 링크) → `autorag lite refresh --json`으로 색인
-3. 임베딩 서버 2개 실행 (dense, sparse) 【당일 명령 확정】
-4. 앱 실행
+3. 임베딩 서버 2개 실행 (켜 두면 검색 1번이 약 2초, 없으면 느려짐)
+```powershell
+cd $env:HK_ROOT\ws_dense\.autorag\minsync
+..in\minsync.exe serve --idle-timeout 0
+..in\minsync.exe serve --sparse --idle-timeout 0   # 다른 창에서
+```
+4. 앱 실행 (앱이 `.env`로 AutoRAG 설정 파일을 만들고 MCP 서버를 띄움)
 ```powershell
 python -m streamlit run app.py
 ```
-【당일: 실제 파일 이름·명령으로 바꿈】
+터미널에서 엔진만 시험: `python try_question.py persona_c_gangbuk "할머니가 올해 100세가 되셨는데 강북구에서 받을 수 있는 지원이 뭐예요?"`
 
 ## 9. 사전 준비와 당일 작업
 대회 규정(서비스 코드 외 사전 준비 허용)에 따라 나눴습니다.
