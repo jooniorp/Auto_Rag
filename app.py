@@ -9,10 +9,11 @@ import datetime as dt
 import html
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import streamlit as st
 
-from core import family, mailbox, vision
+from core import family, mailbox, profile, vision
 from core.agent import AgentRun, build_query
 from core.mcp_client import MCPClient
 from core.pipeline import Pipeline
@@ -99,9 +100,17 @@ def today() -> str:
 s, cfg, pipe = engine()
 with st.sidebar:
     persona = st.session_state.setdefault("persona", next(iter(family.PERSONAS)))
-    P = family.PERSONAS[persona]
-    st.markdown(f"### 📂 {P['who']} {P['name']}님의 서류함")
-    st.caption(f"{P['region']} · 가상 인물")
+    ocr = lambda p: vision.ocr_image(s, p)  # noqa: E731
+    stale = [pid for pid in family.PERSONAS if not profile.is_fresh(s, pid)]
+    if stale:  # 서류가 바뀐 가족만 Qwen이 다시 읽어 카드를 만든다
+        with st.spinner(f"서류를 읽고 가족 카드를 만드는 중… (Qwen `{s.model_extract}`)"):
+            with ThreadPoolExecutor(len(stale)) as ex:
+                list(ex.map(lambda pid: profile.build(s, pipe.qwen, pid, ocr), stale))
+    PROF = {pid: profile.build(s, pipe.qwen, pid, ocr) for pid in family.PERSONAS}
+    P = PROF[persona]
+    who = family.PERSONAS[persona]["who"]
+    st.markdown(f"### 📂 {who} {P.get('name') or ''}님의 서류함")
+    st.caption(f"{P.get('region') or '지역 미확인'} · 가상 인물")
     unread = [p for p in family.image_files(s.family_docs, persona) if not vision.is_cached(s, p)]
     if unread:
         with st.spinner(f"📷 사진 서류 {len(unread)}장을 Qwen `{s.model_ocr}`로 읽는 중…"):
@@ -182,8 +191,11 @@ def family_counts(pid: str) -> dict:
 
 
 st.markdown('<div class="pick-title">어느 분의 서류함을 볼까요?</div>', unsafe_allow_html=True)
+st.caption("카드의 이름·나이·상황·지역은 서류함의 서류를 Qwen이 읽어 자동으로 정리한 것이에요.")
 card_cols = st.columns(len(family.PERSONAS))
-for col, (pid, P) in zip(card_cols, family.PERSONAS.items()):
+for col, pid in zip(card_cols, family.PERSONAS):
+    who, pr = family.PERSONAS[pid]["who"], PROF[pid]
+    name_line = [pr.get("name"), f"{pr['age']}세" if pr.get("age") else None, pr.get("situation")]
     c = family_counts(pid)
     chosen = pid == persona
     parts = [f"📄 서류 {c['docs']}"]
@@ -194,14 +206,14 @@ for col, (pid, P) in zip(card_cols, family.PERSONAS.items()):
     with col.container(key=f"fam_{pid}"):
         st.markdown(
             f'<div class="fam-card{" fam-on" if chosen else ""}">'
-            f'<div class="fam-avatar fam-{esc(P["who"])}">{P["avatar"]}</div>'
-            f'<div class="fam-body"><div class="fam-role">{esc(P["who"])}{new}</div>'
-            f'<div class="fam-name">{esc(P["name"])} · {esc(P["facts"])}</div>'
-            f'<div class="fam-region">{esc(P["region"])}</div>'
+            f'<div class="fam-avatar fam-{esc(who)}">{family.AVATAR.get(who, "🧓")}</div>'
+            f'<div class="fam-body"><div class="fam-role">{esc(who)}{new}</div>'
+            f'<div class="fam-name">{esc(" · ".join(x for x in name_line if x))}</div>'
+            f'<div class="fam-region">{esc(pr.get("region") or "지역 미확인")}</div>'
             f'<div class="fam-count">{" · ".join(parts)}</div></div></div>',
             unsafe_allow_html=True,
         )
-        st.button("✓ 보고 있어요" if chosen else f"{P['who']} 서류함 열기", key=f"pick_{pid}",
+        st.button("✓ 보고 있어요" if chosen else f"{who} 서류함 열기", key=f"pick_{pid}",
                   on_click=pick_family, args=(pid,), disabled=chosen, use_container_width=True)
 
 st.markdown(f'<div class="ask-title">{esc(family.PERSONAS[persona]["who"])}에 대해 물어보세요</div>', unsafe_allow_html=True)

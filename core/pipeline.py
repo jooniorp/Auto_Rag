@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from . import family, langfix, materials, prompts, validate, vision
+from . import family, langfix, materials, profile, prompts, validate, vision
 from .mcp_client import MCPClient
 from .qwen import QwenClient, as_object
 from .settings import Settings, mail_source_id, news_source_ids
@@ -92,8 +92,10 @@ class Pipeline:
         persona_info = family.PERSONAS.get(persona, {})
         docs = family.list_docs(self.s.family_docs, persona, ocr=lambda p: vision.ocr_image(self.s, p))
         personal = family.docs_block(docs)
+        # 지역은 서류에서 자동으로 뽑은 값(가족 카드와 같은 값, 캐시) → 없으면 ① 질문 정리 값
+        prof = profile.build(self.s, self.qwen, persona, lambda p: vision.ocr_image(self.s, p))
         mail_job = self._bg.submit(self.mail_search, persona, question) if self.mail else None
-        news_job = self._bg.submit(self.news_search, persona_info.get("region"), question) if self.mail else None
+        news_job = self._bg.submit(self.news_search, prof.get("region"), question) if self.mail else None
         photos = [{"name": d.name, "sec": d.ocr_sec} for d in docs if d.kind == "photo"]
         yield Event("step", "서류 확인", {"files": [d.name for d in docs], "photos": photos, "ocr_model": self.s.model_ocr})
 
@@ -109,7 +111,7 @@ class Pipeline:
             self.s.model_extract, "extract", max_tokens=800,
         )
         timings["extract"] = time.time() - t
-        region = persona_info.get("region") or ext.get("region")
+        region = prof.get("region") or ext.get("region")
         ext["region_used"] = region
         yield Event("extract", "질문 정리", {"extract": ext, "model": self.s.model_extract, "sec": timings["extract"]})
         intent = ext.get("intent") or "welfare"
